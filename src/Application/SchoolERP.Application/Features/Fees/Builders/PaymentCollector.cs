@@ -20,7 +20,10 @@ namespace SchoolERP.Application.Features.Fees.Builders;
 /// </summary>
 public static class PaymentCollector
 {
-    public sealed record BuildResult(PaymentEntity Payment, IReadOnlyList<InvoiceEntity> Invoices);
+    public sealed record BuildResult(
+        PaymentEntity Payment,
+        IReadOnlyList<InvoiceEntity> Invoices,
+        long? AcademicYearId = null);
 
     public static async Task<Result<BuildResult>> BuildAsync(
         IApplicationDbContext db,
@@ -28,7 +31,8 @@ public static class PaymentCollector
         long? currentUserId,
         Guid tenantId, Guid branchId, string ayCode,
         CollectPaymentRequest request,
-        CancellationToken ct)
+        CancellationToken ct,
+        long? academicYearId = null)
     {
         if (!TryParseMode(request.Mode, out var mode))
             return Error.Validation($"Invalid payment mode: {request.Mode}.");
@@ -41,7 +45,6 @@ public static class PaymentCollector
         if (allocatedSum > request.TotalAmountReceived)
             return Error.Validation($"Allocated {allocatedSum} exceeds total received {request.TotalAmountReceived}.");
 
-        // Inside PaymentCollector.BuildAsync:
         var duplicateInvoiceIds = request.Allocations
             .GroupBy(a => a.InvoiceId)
             .Where(g => g.Count() > 1)
@@ -113,7 +116,9 @@ public static class PaymentCollector
         }
 
         db.Set<PaymentEntity>().Add(payment);
-        return Result.Success(new BuildResult(payment, invoices));
+
+        var resolvedAyId = academicYearId ?? invoices.FirstOrDefault()?.AcademicYearId;
+        return Result.Success(new BuildResult(payment, invoices, resolvedAyId));
     }
 
     public static async Task<Result> FinalizeAsync(
@@ -134,10 +139,12 @@ public static class PaymentCollector
 
         if (built.Payment.UnallocatedAmount > 0)
         {
+            var walletAyId = built.AcademicYearId ?? built.Invoices.FirstOrDefault()?.AcademicYearId;
+
             var walletResult = await wallet.ApplyAsync(new WalletOperation(
                 StudentId: built.Payment.StudentId,
                 TenantId: built.Payment.TenantId,
-                AcademicYearId: null,
+                AcademicYearId: walletAyId,
                 Delta: built.Payment.UnallocatedAmount,
                 Type: CreditTransactionType.AdvancePayment,
                 ReferencePaymentId: built.Payment.Id,
