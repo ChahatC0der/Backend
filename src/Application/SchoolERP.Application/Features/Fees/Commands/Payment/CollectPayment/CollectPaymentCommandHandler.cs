@@ -1,5 +1,4 @@
 using MediatR;
-using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Abstractions;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Fees.Builders;
@@ -36,19 +35,40 @@ public sealed class CollectPaymentCommandHandler : IRequestHandler<CollectPaymen
         var ay = await _ay.GetByIdAsync(request.Request.AcademicYearId, ct);
         if (ay is null) return Error.NotFound("AcademicYear", request.Request.AcademicYearId.ToString());
 
-        var buildResult = await PaymentCollector.BuildAsync(_db, _sequence, _user.GetUserId(),
-            tenantId, branchId, ay.Code, request.Request, ct);
-        if (buildResult.IsFailure) return buildResult.Error!;
+        await _db.BeginTransactionAsync(ct);
+        try
+        {
+            var buildResult = await PaymentCollector.BuildAsync(
+                _db, _sequence, _user.GetUserId(),
+                tenantId, branchId, ay.Code, request.Request, ct,
+                academicYearId: ay.Id);
 
-        await _db.SaveChangesAsync(ct);   // populate Payment.Id
+            if (buildResult.IsFailure)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return buildResult.Error!;
+            }
 
-        var finalResult = await PaymentCollector.FinalizeAsync(_db, _wallet, buildResult.Value, ct);
-        if (finalResult.IsFailure) return finalResult.Error!;
+            await _db.SaveChangesAsync(ct); // populate Payment.Id
 
-        await _db.SaveChangesAsync(ct);
+            var finalResult = await PaymentCollector.FinalizeAsync(_db, _wallet, buildResult.Value, ct);
+            if (finalResult.IsFailure)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return finalResult.Error!;
+            }
 
-        // TODO (audit): await _auditWriter.LogAsync("Payments", buildResult.Value.Payment.Id, FinancialAuditAction.Create, null, buildResult.Value.Payment, ct);
+            await _db.SaveChangesAsync(ct);
+            await _db.CommitTransactionAsync(ct);
 
-        return Result.Success(PaymentResponse.FromEntity(buildResult.Value.Payment));
+            // TODO (audit): await _auditWriter.LogAsync("Payments", buildResult.Value.Payment.Id, FinancialAuditAction.Create, null, buildResult.Value.Payment, ct);
+
+            return Result.Success(PaymentResponse.FromEntity(buildResult.Value.Payment));
+        }
+        catch
+        {
+            await _db.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

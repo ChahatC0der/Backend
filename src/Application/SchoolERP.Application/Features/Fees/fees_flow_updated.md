@@ -1,11 +1,11 @@
 # SchoolERP Fees & Concession Module — Architecture & Complete Flow Map
 
-**Prepared from:** uploaded `src(2).zip`, current Fees & Concession Notion pages, and the billing decisions confirmed in this conversation.  
-**Code snapshot reviewed:** uploaded source ZIP (not a live repository checkout).  
+**Prepared from:** uploaded `src(2).zip`, current Fees & Concession Notion pages, and the billing implementation & verification updates in this conversation.  
+**Code snapshot reviewed:** uploaded source ZIP plus the handler/builder refinements applied during testing.  
 **Requirements source:** Notion `New Requirement`, `Schema`, `Documentation`, `Builders/Helpers Documentation`, `Student Fees`, and `Future Consideration` pages.
 
 > **How to read this document**  
-> **Implemented** = found in the uploaded source code. **Partial** = some code exists, but important behavior or wiring is missing/inconsistent. **Deferred** = explicitly outside the current phase or listed as future. **Mismatch** = the Notion requirement and current source code do not agree. **Newly agreed** = a rule agreed in this chat; it is not yet implemented in the uploaded ZIP.
+> **Implemented** = present in the codebase and/or verified in testing. **Partial** = core behavior works, but some wiring, edge cases, or background jobs remain incomplete. **Deferred** = explicitly outside the current phase or listed as future. **Mismatch** = the Notion requirement and current source/billing behavior do not agree. **Newly agreed** = a rule agreed in this chat for the current/next phase.
 
 ---
 
@@ -48,46 +48,46 @@ flowchart TD
 
 ```mermaid
 flowchart TB
-    UI[Frontend: Accountant / Admin / Parent] --> API[API Controllers\nroute + permission + HTTP response]
-    API --> APP[Application: MediatR Commands / Queries\nHandlers + Validators + DTOs]
-    APP --> BUILD[Application Builders / Guards\nInvoiceBuilder, PaymentCollector, calculators]
-    APP --> DOMAIN[Domain\n16 fee entities, enums, Money, business state]
-    APP --> PORTS[Application interfaces\nDbContext, sequence, AY, wallet, transport quote]
-    PORTS --> INFRA[Infrastructure implementations\nEF Core, Dapper, SQL locking, exports]
+    UI[Frontend: Accountant / Admin / Parent] --> API[API Controllers<br/>route + permission + HTTP response]
+    API --> APP[Application: MediatR Commands / Queries<br/>Handlers + Validators + DTOs]
+    APP --> BUILD[Application Builders / Guards<br/>InvoiceBuilder, PaymentCollector, calculators]
+    APP --> DOMAIN[Domain<br/>16 fee entities, enums, Money, business state]
+    APP --> PORTS[Application interfaces<br/>DbContext, sequence, AY, wallet, transport quote]
+    PORTS --> INFRA[Infrastructure implementations<br/>EF Core, Dapper, SQL locking, exports]
     INFRA --> DB[(SQL Server)]
-    INFRA --> EXTERNAL[Other modules / services\nAcademic, Students, Transport, Communication]
-    APP --> RESULT[Domain.Shared\nResult / Error]
+    INFRA --> EXTERNAL[Other modules / services<br/>Academic, Students, Transport, Communication]
+    APP --> RESULT[Domain.Shared<br/>Result / Error]
 ```
 
-| Layer / area | Responsibility | Examples in the ZIP |
+| Layer / area | Responsibility | Examples in the codebase |
 |---|---|---|
 | API | HTTP routes, permission attributes, request/response | `Controllers/Fees/*Controller.cs` |
-| Application Commands | Writes and state transitions | `CreateFeeHead`, `GenerateStudentInvoice`, `CollectPayment`, `ApproveRefund` |
-| Application Queries | Reads, lists, details, reports | `GetInvoices`, `GetStudentFeeCounter`, `GetStudentLedger` |
+| Application Commands | Writes and state transitions | `CreateFeeHead`, `GenerateStudentInvoice`, `CollectPayment`, `ApplyCreditToInvoice`, `WaiveLateFee`, `MarkOverdueInvoices`, `ApproveRefund` |
+| Application Queries | Reads, lists, details, reports | `GetInvoices`, `GetInvoiceById`, `GetStudentFeeCounter`, `GetPaymentReceipt`, `GetPayments`, `GetStudentCreditHistory`, `GetStudentLedger` |
 | Validators | Validate command/request shape before handler work | `*CommandValidator.cs` beside command |
 | Builders | Reusable business calculation/orchestration; no direct endpoint concerns | `InvoiceBuilder`, `PaymentCollector`, `ConcessionCalculator`, `LateFeeCalculator` |
-| Guards | Tenant / branch / parent-child / billing checks | `FeeScopeGuard`, `ParentChildResolver` |
-| Domain | Persisted business concepts and state | `Invoice`, `Payment`, `FeeStructure`, `Concession`, `Refund` |
-| Infrastructure | Database, concurrency, sequence, external integrations, exports | `FeeSequenceGenerator`, `WalletLedgerWriter`, `TransportFeeQuoteProvider`, `ClosedXmlExportService` |
+| Guards | Tenant / branch / parent-child / billing checks | `FeeScopeGuard` (or explicit `_tenant.GetTenantId()` / `_branch.GetBranchId()` checks), `ParentChildResolver` |
+| Domain | Persisted business concepts and state | `Invoice`, `Payment`, `FeeStructure`, `Concession`, `Refund`, `StudentCreditLedger` |
+| Infrastructure | Database, concurrency, sequence, external integrations, exports | `FeeSequenceGenerator`, `WalletLedgerWriter`, `CurrentAcademicYearProvider`, `TransportFeeQuoteProvider`, `ClosedXmlExportService` |
 | Shared | Consistent success/failure result | `Result<T>`, `Error`, `Money` |
 
 ### Builder / helper inventory — where reusable logic belongs
 
-The uploaded ZIP contains 246 C# files under `Features/Fees`; this document maps the important files and responsibilities rather than reproducing every filename. The reusable builder/helper classes found in the source include:
+The codebase organizes fee logic under `Features/Fees` with reusable builders/helpers and infrastructure services:
 
 | Builder / helper | Responsibility | Keep logic here |
 |---|---|---|
 | `InvoiceBuilder` | Resolve applicable structure and compose invoice + snapshot lines | Fee-line selection, billing-period amounts, concessions and invoice-line composition (coordinate with dedicated period/schedule services) |
-| `PaymentCollector` | Validate and collect receipt allocations | Invoice-level allocation, payment status and finalization; do not put HTTP logic here |
+| `PaymentCollector` | Two-phase receipt validation, sequence generation, invoice allocation, and wallet finalization | `BuildAsync` (validates mode, student, duplicate invoice IDs, allocation caps, creates `Payment` + `PaymentAllocation` + receipt number) and `FinalizeAsync` (updates invoices + passes `AcademicYearId` to wallet advance) |
 | `ConcessionCalculator` | Calculate concessions for eligible fee lines | Discount calculation only; no persistence/endpoint concerns |
 | `LateFeeCalculator` | Calculate late fee from frozen invoice-line rules | Late-fee calculation only |
 | `ProrationCalculator` | Calculate proration | Reuse only after mid-period business rules are approved and wire it into invoice composition |
 | `PeriodLabelBuilder` | Normalize/build period labels | Stable period identity; extend carefully for Q1–Q4/H1–H2/AY labels |
-| `FeeScopeGuard` | Enforce fee tenant/branch scope | Shared scope validation, not duplicated per handler |
+| `FeeScopeGuard` / Tenant & Branch resolution | Enforce fee tenant/branch scope | Shared scope validation across handlers/queries (`_tenant.GetTenantId()` and `_branch.GetBranchId()` delegates) |
 | `ParentChildResolver` | Verify parent-child access | Portal authorization only |
-| `FeeSequenceGenerator` (Infrastructure service) | Atomic invoice/receipt numbering | SQL-specific sequence/locking only |
-| `WalletLedgerWriter` (Infrastructure service) | Append wallet ledger movements safely | Wallet balance mutation and locking only |
-| `CurrentAcademicYearProvider` (Infrastructure service) | Resolve current Academic Year | AY lookup; billing periods still derive from the selected AY's dates |
+| `FeeSequenceGenerator` (Infrastructure service) | Atomic invoice/receipt numbering | Sequence lookup/increment per `(BranchId, AcademicYearCode, SequenceType)` |
+| `WalletLedgerWriter` (Infrastructure service) | Append wallet ledger movements safely under SQL lock | `LockStudentAsync` (`UPDLOCK, ROWLOCK` on `dbo.Students`) + `ApplyAsync` appending signed `StudentCreditLedger` entries |
+| `CurrentAcademicYearProvider` (Infrastructure service) | Resolve Academic Year by ID or current AY | AY lookup; billing periods derive from the selected AY's dates |
 | `TransportFeeQuoteProvider` (Infrastructure service) | Quote student transport fee | Transport module lookup/quote; invoice builder consumes the quote |
 | `ClosedXmlExportService` (Infrastructure service) | Excel export | File generation only |
 
@@ -101,23 +101,23 @@ Controllers should not calculate invoice totals or mutate wallet balances. Contr
 
 ## 3. Module map — responsibilities and actual code location
 
-| Module | Owns | Actual folders / important classes | ZIP status |
+| Module | Owns | Actual folders / important classes | Current status |
 |---|---|---|---|
 | Fee Heads | Fee type master data: Tuition, Admission, Exam, Library, Transport, etc. | `Commands/FeeHead`, `Queries/FeeHead`, `FeeHeadsController`, `FeeHead` | Implemented; tax fields from older requirement are intentionally absent under the current no-tax Phase 1 rule |
 | Fee Structures | Academic-year fee plan, scope, fee lines and frequency | `Commands/FeeStructure`, `Queries/FeeStructure`, `FeeStructuresController`, `FeeStructure`, `FeeStructureLine` | Implemented; recurring frequency selection is not wired into invoice builder |
 | Student applicability | Current enrollment and automatic structure resolution / assignment override | `GetStudentAssignedStructure`, `AssignStudentFeeStructure`, `StudentEnrollment`, `StudentFeeAssignment` | Implemented for current structure resolution; future schedule/amount overrides remain a separate consideration |
 | Concessions | Discount rules, student allocations, approval, sibling detection, usage history | `Commands/Concession`, `Queries/Concession`, `ConcessionsController`, `ConcessionCalculator` | Implemented / verify edge cases |
-| Invoices | Single/bulk generation, detail, cancel, regenerate, manual line, adjustment, late fee, overdue | `Commands/Invoice`, `Queries/Invoice`, `InvoicesController`, `InvoiceBuilder` | Core manual flows implemented; new frequency and sequential rules are not in ZIP |
-| Payments | Receipt, invoice allocation, CSV, advance, credit apply, transfer, cheque bounce | `Commands/Payment`, `Queries/Payment`, `PaymentsController`, `PaymentCollector` | Core manual flows implemented; pending cheque accounting needs careful review |
-| Wallet | Advance / unallocated funds, credit adjustments, transfer, refund debit | `StudentCreditLedger`, `IWalletLedgerWriter`, `WalletLedgerWriter` | Implemented; manual credit apply exists; auto-apply and expiry job not wired |
-| Late fees | Calculate from invoice-line snapshots, create/update late-fee lines, waive | `LateFeeCalculator`, `RecalculateLateFees`, `WaiveLateFee`, `LateFeeLog` | Partial; manual recalculation works, scheduler deferred; one extended monthly late-fee rule needs review |
+| Invoices | Single/bulk generation, detail, counter, cancel, regenerate, manual line, adjustment, late fee, overdue | `Commands/Invoice`, `Queries/Invoice`, `InvoicesController`, `InvoiceBuilder`, `MarkOverdueInvoicesCommandHandler`, `WaiveLateFeeCommandHandler` | Core flows + late fee recalculation + overdue flip + late fee waiver verified; `LateFeeLogEntity` write temporarily commented during testing |
+| Payments | Receipt, invoice allocation, CSV, advance, credit apply, transfer, cheque bounce | `Commands/Payment`, `Queries/Payment`, `PaymentsController`, `PaymentCollector`, `ApplyCreditToInvoiceCommandHandler`, `GetPaymentReceiptQueryHandler` | Core collection, receipt lookup, payment list, credit history, and wallet credit apply verified; `AcademicYearId` wired into advance wallet entries |
+| Wallet | Advance / unallocated funds, credit adjustments, transfer, refund debit | `StudentCreditLedger`, `IWalletLedgerWriter`, `WalletLedgerWriter` | Implemented with `UPDLOCK, ROWLOCK` + explicit transaction handling in `ApplyCreditToInvoice`; auto-apply and expiry job not wired |
+| Late fees | Calculate from invoice-line snapshots, create/update late-fee lines, waive | `LateFeeCalculator`, `RecalculateLateFees`, `WaiveLateFee`, `LateFeeLog` | `per_head` recalculation (`dryRun` + live) and partial/full waiver verified; scheduler deferred; `LateFeeLog` write commented for now |
 | Refunds | Request, approve, reject, complete wallet or payment-linked refund | `Commands/Refund`, `Queries/Refund`, `RefundsController`, `Refund` | Partial; payment-linked completion does not appear to reverse invoice paid totals in the reviewed handler |
 | Optional fees | Parent views optional heads and opts in | `Portal` commands/queries, `ParentFeesController`, `ParentChildResolver` | Implemented basic opt-in; deadlines / all recurrence variants need verification |
-| Reports | Dashboard, outstanding, overdue, collection, concessions, credit, ledger, audit | `Queries/Reports`, `FeeReportsController` | Implemented Dapper read models; exports exist, PDF export not evidenced |
+| Reports | Dashboard, outstanding, overdue, collection, concessions, credit, ledger, audit | `Queries/Reports`, `FeeReportsController` | Implemented Dapper read models; CSV/XLSX exports exist, PDF export not evidenced |
 | Parent portal | Child fee view, bills, payment history / wallet, optional fee view | `ParentFeesController`, portal queries | Implemented read/opt-in flow; online gateway is deferred |
 | Transport integration | Obtain transport quote for a student and append transport charge | `ITransportFeeQuoteProvider`, `TransportFeeQuoteProvider`, `InvoiceBuilder` | Partial; single and bulk invoice builders are not consistently wired; quote frequency is not currently filtered |
-| Admission / Registration integration | Registration fee before admission; admission fee before first tuition bill | Student Registration / Admission commands and entities | Not integrated with Fees invoice/payment tables in the reviewed ZIP |
-| Audit | Immutable financial audit trail | `FinancialAuditLog`, `IFinancialAuditWriter` | Partial/deferred: interface/entity exist; writer implementation and handler calls are incomplete |
+| Admission / Registration integration | Registration fee before admission; admission fee before first tuition bill | Student Registration / Admission commands and entities | Not integrated with Fees invoice/payment tables in the reviewed code |
+| Audit | Immutable financial audit trail | `FinancialAuditLog`, `IFinancialAuditWriter` | Partial/deferred: interface/entity exist; audit log calls in handlers are commented out (`TODO (audit)`) |
 | Scheduling | Scheduled recurring invoice, late-fee and overdue jobs | Hangfire package is present | Deferred / no corresponding fee jobs found in ZIP |
 
 ---
@@ -140,7 +140,7 @@ flowchart TD
 
 **Fee Structure matching order in the current builder:** active student assignment override → exact Class + Section → Class with no Section → ClassGroup structure. A student enrollment carries `AcademicYearId`, `ClassId`, `SectionId`, `EnrolledAt`, and optional `LeftAt`.
 
-**ZIP detail:** `StudentEnrollment.EnrolledAt` is `DateOnly` (not `DateTime`); `LeftAt` is `DateOnly?`. Any implementation prompt assuming `DateTime` for those fields must be corrected.
+**Schema note:** `StudentEnrollment.EnrolledAt` is `DateOnly` (not `DateTime`); `LeftAt` is `DateOnly?`. Also, `InvoiceSequences` uses `(BranchId, AcademicYearCode, SequenceType)` so separate sequences (such as `INVOICE` and `RECEIPT`) do not collide under the same branch and academic year code.
 
 ---
 
@@ -148,9 +148,9 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    FH[Fee Head master\nCode, Name, Refundable, Mandatory, Optional, Status] --> FL[Fee Structure Line\nAmount, Frequency, DueDay, Late Fee settings]
-    FL --> FS[Fee Structure\nBranch + AY + ClassGroup / Class / Section]
-    ST[Student] --> ENR[StudentEnrollment\nAY + Class + Section + EnrolledAt]
+    FH[Fee Head master<br/>Code, Name, Refundable, Mandatory, Optional, Status] --> FL[Fee Structure Line<br/>Amount, Frequency, DueDay, Late Fee settings]
+    FL --> FS[Fee Structure<br/>Branch + AY + ClassGroup / Class / Section]
+    ST[Student] --> ENR[StudentEnrollment<br/>AY + Class + Section + EnrolledAt]
     ENR --> RES{Resolve structure}
     ASSIGN[Active StudentFeeAssignment?] --> RES
     RES -->|yes| OVERRIDE[Assigned Fee Structure]
@@ -182,7 +182,7 @@ Example: a school may generate invoices quarterly, while a Tuition line is month
 
 ### 6.2 Invoice-generation schedule configuration (target design)
 
-The current uploaded ZIP does **not** contain a dedicated invoice-generation schedule configuration entity/table. It only has `FeeFrequency` on `FeeStructureLine`. The Notion Future Consideration page describes configuration scopes as Global, ClassGroup, Class and Section, while global ownership (tenant vs branch) is still open.
+The current source does **not** contain a dedicated invoice-generation schedule configuration entity/table. It only has `FeeFrequency` on `FeeStructureLine`. The Notion Future Consideration page describes configuration scopes as Global, ClassGroup, Class and Section, while global ownership (tenant vs branch) is still open.
 
 Target configuration scope and precedence:
 
@@ -255,14 +255,14 @@ flowchart TD
     K --> L[Invoice sequence + save]
 ```
 
-**Current code gap:** `InvoiceBuilder` loads all active lines and does not filter by `FeeFrequency`; it also has no dedicated invoice-generation schedule resolver. `ProrationCalculator` exists but is not wired into the builder. Therefore the ZIP does not yet implement the target period/frequency behavior described above.
+**Current code gap:** `InvoiceBuilder` loads all active lines and does not filter by `FeeFrequency`; it also has no dedicated invoice-generation schedule resolver. `ProrationCalculator` exists but is not wired into the builder. Therefore the current code does not yet implement the target period/frequency behavior described above.
 
 ### 6.7 Target period-generation flow and first-period gate
 
 ```mermaid
 flowchart TD
     A[Manual generate request] --> B[Resolve AY StartDate / EndDate]
-    B --> C[Resolve schedule: Section > Class > ClassGroup > Global]
+    B --> C[Resolve schedule: Section to Class to ClassGroup to Global]
     C --> D[Build schedule periods: month / quarter / half-year / year]
     D --> E[Resolve student's first eligible period]
     E --> F[Validate target period belongs to AY]
@@ -294,7 +294,6 @@ For an April 2026–March 2027 AY with a **Monthly invoice-generation schedule**
 
 For the QA structure already created, October recurring amount under a **Monthly invoice schedule** is ₹8,700 before concession/late fee/transport: Monthly ₹4,500 + Quarterly ₹2,400 + HalfYearly ₹1,800. Annual ₹2,600 and OneTime ₹2,500 are excluded from October. This amount example is for monthly invoice schedule; under quarterly schedule, the Monthly line amount must be aggregated for all three months covered by the quarter.
 
-
 ---
 
 ## 7. Admission and Registration — keep these separate from recurring bills
@@ -320,7 +319,7 @@ flowchart TD
 ```mermaid
 flowchart TD
     A[Admission / Enrollment event] --> B[Generate dedicated ADMISSION invoice]
-    B --> C[Invoice has OneTime Admission Fee line(s) only]
+    B --> C[Invoice has OneTime Admission Fee line only]
     C --> D[Collect payment against that invoice]
     D --> E[PaymentAllocation links PaymentId to InvoiceId]
     E --> F[Admission invoice Paid / PartiallyPaid]
@@ -363,13 +362,13 @@ flowchart TD
 flowchart TD
     A[Collect Payment request] --> B[Validate student + tenant + branch]
     B --> C[Load selected invoices]
-    C --> D[Validate same student + not paid/cancelled + allocation <= outstanding]
-    D --> E[Create Payment + PaymentAllocation rows]
+    C --> D[Validate same student + not paid/cancelled + allocation within outstanding + no duplicate invoice IDs]
+    D --> E[Generate receipt number + create Payment + PaymentAllocation rows]
     E --> F[Save once: obtain Payment.Id]
     F --> G[Finalize payment]
-    G --> H[Increase each Invoice.PaidAmount]
+    G --> H[Increase each Invoice.PaidAmount + update Invoice.Status]
     G --> I[Unallocated excess?]
-    I -->|yes| W[WalletLedgerWriter adds AdvancePayment credit]
+    I -->|yes| W[WalletLedgerWriter adds AdvancePayment credit with AcademicYearId]
     I -->|no| DONE[Finish]
     H --> DONE
     W --> DONE
@@ -379,7 +378,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[Record Advance Payment] --> B[Create Payment\nAllocatedAmount = 0]
+    A[Record Advance Payment] --> B[Create Payment<br/>AllocatedAmount = 0]
     B --> C[Save Payment to obtain Id]
     C --> D[WalletLedgerWriter.ApplyAsync +credit]
     D --> E[Append StudentCreditLedger row]
@@ -389,11 +388,11 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    A[Apply Credit request] --> B[Load target invoice]
-    B --> C[Validate outstanding and wallet balance]
-    C --> D[WalletLedgerWriter applies negative ledger entry]
+    A[Apply Credit request] --> B[Open DB transaction + load target invoice]
+    B --> C[Validate positive amount, invoice not Paid/Cancelled, amount within outstanding]
+    C --> D[WalletLedgerWriter locks Student row + applies negative ledger entry]
     D --> E[Increase Invoice.CreditAppliedAmount]
-    E --> F[Update invoice status]
+    E --> F[Update invoice status + commit transaction]
 ```
 
 ### Other money movement
@@ -413,9 +412,9 @@ flowchart TD
     CH -->|Bounce| REV[Reverse allocations / wallet effect]
 ```
 
-**Data model:** `PaymentAllocation` links `(PaymentId, InvoiceId)` and has `AllocatedAmount`; it does not link directly to `InvoiceLineId` or `FeeHeadId`. `StudentCreditLedger` is append-only and stores signed Amount plus BalanceAfter. Wallet operations lock the Student row (`UPDLOCK`) before reading/appending the ledger.
+**Current state & data model:** `PaymentAllocation` links `(PaymentId, InvoiceId)` and has `AllocatedAmount`; it does not link directly to `InvoiceLineId` or `FeeHeadId`. `StudentCreditLedger` is append-only and stores signed `Amount` plus `BalanceAfter`. `WalletLedgerWriter` locks the `dbo.Students` row (`UPDLOCK, ROWLOCK`) before reading/appending the ledger, and `ApplyCreditToInvoiceCommandHandler` wraps the flow in `BeginTransactionAsync` / `CommitTransactionAsync` / `RollbackTransactionAsync`. `PaymentCollector` / `CollectPaymentCommandHandler` now passes the resolved `AcademicYearId` when recording unallocated excess as `AdvancePayment` in `StudentCreditLedger`. `GetPaymentReceiptQueryHandler`, `GetPaymentsQueryHandler`, and `GetStudentCreditHistoryQueryHandler` are verified.
 
-**Important code-review caveat:** `PaymentCollector.FinalizeAsync` increments `Invoice.PaidAmount` even when Payment.Status is Pending for cheque. The proposed sequential policy says pending cheque should not count as settled. This must be addressed carefully with cheque-bounce reversal and a single consistent settlement calculation before implementing the new collection guard.
+**Important code-review caveat:** `PaymentCollector.FinalizeAsync` increments `Invoice.PaidAmount` even when `Payment.Status` is `Pending` for cheque. The proposed sequential policy says pending cheque should not count as settled. This must be addressed carefully with cheque-bounce reversal and a single consistent settlement calculation before implementing the new collection guard.
 
 ### Current payment-allocation scope and sequential collection rule
 
@@ -446,13 +445,13 @@ flowchart TD
     H --> I[Roll up Invoice.LateFeeAmount + NetPayable]
     I --> J[Write LateFeeLog]
     A --> K[Manual Mark Overdue command]
-    K --> L[Status becomes Overdue if due date passed and outstanding > 0]
+    K --> L[Status becomes Overdue if due date passed and outstanding greater than 0]
     M[Authorized user] --> N[Waive late fee with reason]
 ```
 
-Current late fee types in source: `StagnantFixed`, `Monthly`, `Graduated` (JSON slabs). Snapshots are copied to InvoiceLine at generation. Late fee is added as a separate `InvoiceLine` with `IsLateFeeLine = true` and references the source line.
+Current late fee types in source: `StagnantFixed`, `Monthly`, `Graduated` (JSON slabs). Snapshots are copied to `InvoiceLine` at generation. Late fee is added as a separate `InvoiceLine` with `IsLateFeeLine = true` and references the source line (`SourceInvoiceLineId`).
 
-**Gaps:** Hangfire late-fee / overdue jobs are not found in the ZIP. The `ProrationCalculator` exists but is not wired into `InvoiceBuilder`. The extended monthly late-fee rule about partial months over 15 days needs a separate conformance review. Whole-invoice late-fee calculation from SCH-FEE-95/97 is not evidenced; current model is primarily per source fee line.
+**Current verification & gaps:** `RecalculateLateFees` (`dryRun` and live) and `WaiveLateFee` (partial/full waiver reducing late-fee lines and `NetPayable`) have been tested; `MarkOverdueInvoicesCommandHandler` flips `Sent` / `PartiallyPaid` past-due invoices with positive balance to `Overdue` inside a transaction (`Draft` invoices are not auto-flipped). During current testing, `LateFeeLogEntity` writes in `WaiveLateFeeCommandHandler` are commented out. Hangfire late-fee / overdue jobs are not found in the ZIP. `ProrationCalculator` exists but is not wired into `InvoiceBuilder`. The extended monthly late-fee rule about partial months over 15 days needs a separate conformance review, and whole-invoice late-fee calculation from SCH-FEE-95/97 is not evidenced.
 
 ---
 
@@ -477,7 +476,7 @@ Current code has optional-head lookup and portal opt-in; the period label conven
 
 ```mermaid
 flowchart TD
-    DB[(Invoices + Lines + Payments + Allocations + Credit Ledger + Concessions + Refunds)] --> R[ Dapper read models ]
+    DB[(Invoices + Lines + Payments + Allocations + Credit Ledger + Concessions + Refunds)] --> R[Dapper read models]
     R --> D[Fee Dashboard]
     R --> O[Outstanding Report]
     R --> OD[Overdue / Defaulters]
@@ -497,7 +496,7 @@ flowchart TD
     P --> PC[Child fee view + optional fee view]
 ```
 
-Current report query groups: dashboard, outstanding, defaulters, collection, concessions, credit balances, student ledger, audit logs. The student fee counter is a separate invoice query. CSV/XLSX is evidenced in the implementation; PDF export is not evidenced in the reviewed code.
+Current report query groups: dashboard, outstanding, defaulters, collection, concessions, credit balances, student ledger, audit logs. The student fee counter (`GetStudentFeeCounter`) is a separate invoice query, and receipt lookup (`GetPaymentReceipt`) is exposed under `api/fees/payments/{id:long}/receipt`. CSV/XLSX is evidenced in the implementation; PDF export is not evidenced in the reviewed code.
 
 ---
 
@@ -511,7 +510,7 @@ Current report query groups: dashboard, outstanding, defaulters, collection, con
 | `StudentFeeAssignments` | Explicit student structure assignment / OverrideAmount | Student + AY + FeeStructure |
 | `Invoices` | Bill header, period, totals, status, paid/credit totals | Student + AY + optional FeeStructure |
 | `InvoiceLines` | Frozen fee lines and late fee lines | Invoice + FeeHead; self-reference for late fee source |
-| `InvoiceSequences` | Atomic branch/AY invoice and receipt sequence | Composite key |
+| `InvoiceSequences` | Atomic branch/AY invoice and receipt sequence | Composite key `(BranchId, AcademicYearCode, SequenceType)` |
 | `Payments` | Receipt-level money received | Student |
 | `PaymentAllocations` | Money allocated to invoice | Payment + Invoice composite key |
 | `StudentCreditLedger` | Append-only wallet transactions and running balance | Student; optional invoice/payment references |
@@ -532,9 +531,9 @@ Current report query groups: dashboard, outstanding, defaulters, collection, con
 
 ## 14. Requirement traceability — complete SCH-FEE coverage
 
-This matrix groups the Notion requirement IDs while keeping every ID visible. Status refers to the uploaded ZIP snapshot, not a claim that a production test has passed.
+This matrix groups the Notion requirement IDs while keeping every ID visible. Status refers to the current codebase and verification notes, not a claim that every production test has passed.
 
-| Requirement IDs | Requirement area / expected behavior | ZIP status | Notes |
+| Requirement IDs | Requirement area / expected behavior | Status | Notes |
 |---|---|---|---|
 | SCH-FEE-01 | Fee Head is a distinct charge type | Implemented | FeeHead entity + CRUD |
 | SCH-FEE-02 | Fee Head fields (name/code/description/refundable/mandatory/tax) | Partial / scope conflict | Core fields implemented; tax fields intentionally absent under locked no-tax Phase 1 rule |
@@ -551,7 +550,7 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-13 | One-time/monthly/quarterly/half-yearly/annual generation schedule | Partial / gap | Enum stored, but builder includes all active lines every time; OneTime/admission invoice path absent |
 | SCH-FEE-14 | Invoice header fields and totals/status | Implemented | Invoice entity and response exist |
 | SCH-FEE-15 | Invoice line items and concessions | Implemented | InvoiceLine snapshots exist |
-| SCH-FEE-16 | Bulk invoice generation and daily schedule | Partial | Bulk <=500 exists; Hangfire scheduled job not found |
+| SCH-FEE-16 | Bulk invoice generation and daily schedule | Partial | Bulk `<= 500` exists; Hangfire scheduled job not found |
 | SCH-FEE-17 | Manual invoice generation | Implemented | Single student generate endpoint |
 | SCH-FEE-18 | Regenerate via cancel old + create new | Implemented | Regenerate command exists; must be rechecked with new sequence policy |
 | SCH-FEE-19 | Percentage/fixed/sibling/merit concessions | Implemented | ConcessionType + calculator |
@@ -560,19 +559,19 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-22 | Approval before use | Implemented | Pending/approve/reject |
 | SCH-FEE-23 | Sibling discount | Implemented / verify | AutoApplySiblingConcessions command exists |
 | SCH-FEE-24 | Concession history per invoice | Implemented | ConcessionUsage |
-| SCH-FEE-25 | Payment against one or multiple invoices | Implemented | PaymentAllocations |
+| SCH-FEE-25 | Payment against one or multiple invoices | Implemented | PaymentAllocations; duplicate invoice IDs validated |
 | SCH-FEE-26 | Payment date/amount/mode/reference/notes/collector | Implemented | Payment entity |
 | SCH-FEE-27 | Online gateway and webhook | Deferred | No gateway integration evidenced |
 | SCH-FEE-28 | Partial payment and invoice outstanding | Implemented | Invoice PaidAmount + CreditAppliedAmount |
-| SCH-FEE-29 | Overpayment credit/refund | Implemented at wallet level | Unallocated excess goes to StudentCreditLedger; refund flow exists |
-| SCH-FEE-30 | PDF receipt | Partial | Structured receipt JSON exists; PDF deferred |
+| SCH-FEE-29 | Overpayment credit/refund | Implemented at wallet level | Unallocated excess goes to StudentCreditLedger with AcademicYearId; refund flow exists |
+| SCH-FEE-30 | PDF receipt | Partial | Structured receipt JSON endpoint (`GetPaymentReceipt`) verified; PDF deferred |
 | SCH-FEE-31 | Bulk CSV payment recording | Implemented | BulkRecordPaymentsCsv |
 | SCH-FEE-32 | Payment reconciliation | Deferred | No reconciliation integration evidenced |
-| SCH-FEE-33 | Automatic late fee | Partial | Recalculation handler exists but manual-only; no scheduler |
+| SCH-FEE-33 | Automatic late fee | Partial | Recalculation handler verified (`dryRun` + live), but manual-only; no scheduler |
 | SCH-FEE-34 | Late fee methods | Implemented / verify | StagnantFixed, Monthly, Graduated; exact legacy wording differs |
 | SCH-FEE-35 | Grace period | Implemented | Snapshotted and used by LateFeeCalculator |
-| SCH-FEE-36 | Late fee as separate invoice line | Implemented | IsLateFeeLine + SourceInvoiceLineId |
-| SCH-FEE-37 | Manual add/waive with reason | Implemented | Manual line + waive command |
+| SCH-FEE-36 | Late fee as separate invoice line | Implemented | IsLateFeeLine + SourceInvoiceLineId; verified in live runs |
+| SCH-FEE-37 | Manual add/waive with reason | Implemented | Manual line + waive command verified; LateFeeLog write temporarily commented |
 | SCH-FEE-38 | Refund for overpayment/withdrawal/refundable heads | Partial | Wallet and payment-linked refund paths; fee-head refundable logic needs verification |
 | SCH-FEE-39 | Refund fields | Implemented | Refund entity |
 | SCH-FEE-40 | Approval required | Implemented | Approve/reject commands |
@@ -601,7 +600,7 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-63 | Examination fee as configurable Fee Head | Implemented | FeeHead + structure mechanism |
 | SCH-FEE-64 | Communication reminders/receipt delivery | Deferred | No integration wiring found |
 | SCH-FEE-65 | Financial-year management | Superseded / conflict | Phase 1 docs lock Academic Year only, no separate financial-year model |
-| SCH-FEE-66 | Audit all financial/structure changes | Partial | Entity/interface exist; writer calls incomplete |
+| SCH-FEE-66 | Audit all financial/structure changes | Partial | Entity/interface exist; handler audit calls commented out (`TODO (audit)`) |
 | SCH-FEE-67 | Payment deletion/modification restricted; reversal only | Partial / verify | Soft status/reversal concepts exist; verify each mutation endpoint |
 | SCH-FEE-68 | Immutable/exportable financial audit log | Partial / deferred | Read/report path exists; writer implementation missing |
 | SCH-FEE-69 | Bulk invoice generation | Implemented | 500-student cap |
@@ -613,12 +612,12 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-75 | H1 unpaid balance carried; H2 still generated | Partial / new policy conflict | Invoice-level outstanding exists; no explicit sequence/period guard in ZIP |
 | SCH-FEE-76 | Optional block next period if previous fee head unpaid | Not implemented; now revised | Current code has no guard; user now agreed stricter sequential collection and prior-invoice-existence generation |
 | SCH-FEE-77 | Clear period labels in ledger | Partial | PeriodLabel stored; format is not strongly normalized/validated in current builder |
-| SCH-FEE-78 | Cross-period credit adjustment | Partial | Manual wallet credit application exists; configurable auto-adjust is not wired |
+| SCH-FEE-78 | Cross-period credit adjustment | Partial | Manual wallet credit application (`ApplyCreditToInvoice`) verified; configurable auto-adjust is not wired |
 | SCH-FEE-79 | Stagnant/graduated/monthly late fee methods | Implemented | LateFeeCalculator |
-| SCH-FEE-80 | Partial month >15 days count full month | Not evidenced | Current Monthly calculation uses month/day logic; this exact rule needs review |
-| SCH-FEE-81 | Daily/monthly recalculation updates late fee line | Partial | Manual recalculation endpoint exists, Hangfire jobs deferred |
-| SCH-FEE-82 | Maximum late fee cap | Implemented | Per source line cap snapshot |
-| SCH-FEE-83 | Partial/full waive with reason | Implemented | WaiveLateFee command |
+| SCH-FEE-80 | Partial month `> 15` days count full month | Not evidenced | Current Monthly calculation uses month/day logic; this exact rule needs review |
+| SCH-FEE-81 | Daily/monthly recalculation updates late fee line | Partial | Manual recalculation endpoint verified, Hangfire jobs deferred |
+| SCH-FEE-82 | Maximum late fee cap | Implemented | Per source line cap snapshot; verified in live calculation |
+| SCH-FEE-83 | Partial/full waive with reason | Implemented | WaiveLateFee command verified (partial waiver tested) |
 | SCH-FEE-84 | Registration fee one-time at registration | Partial / integration missing | Registration fee fields/command exist outside Fees invoice/payment records |
 | SCH-FEE-85 | Separate registration invoice on submission | Not implemented | No registration-fee Invoice generation integration found |
 | SCH-FEE-86 | Registration refundability configurable | Partial | FeeHead refundable flag + refund flow; registration-specific integration not found |
@@ -629,7 +628,7 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-91 | Transport opt-out mid-term proration/refund | Not evidenced / deferred | ProrationCalculator is not wired into InvoiceBuilder |
 | SCH-FEE-92 | Transport late fee | Partial | Transport line currently added with late fee disabled in builder |
 | SCH-FEE-93 | Route assignment triggers transport fee | Partial | Quote fetched during invoice generation, not verified as automatic structure mutation |
-| SCH-FEE-94 | Per-head late fee | Implemented | Current model is per line/head |
+| SCH-FEE-94 | Per-head late fee | Implemented | Current model is per line/head and verified in live runs |
 | SCH-FEE-95 | Whole-invoice late fee | Not evidenced | Current calculator is per source line |
 | SCH-FEE-96 | Configure late fee per Fee Head | Implemented | FeeStructureLine carries late-fee fields |
 | SCH-FEE-97 | Whole invoice basis = total outstanding | Not evidenced | Separate whole-invoice calculation mode not found |
@@ -651,21 +650,21 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 | SCH-FEE-113 | Two half-year invoices | Not implemented in builder | Frequency schedule not wired |
 | SCH-FEE-114 | Annual invoice | Not implemented in builder | Frequency schedule not wired |
 | SCH-FEE-115 | Separate invoice per billing period | Partial | One invoice per supplied PeriodLabel duplicate constraint; no period planner |
-| SCH-FEE-116 | Generate next even if old outstanding | Mismatch with current conversation decision | User now wants prior invoice generated (not necessarily paid) for generation; for collection, previous must be settled |
-| SCH-FEE-117 | Configurable block generation | Current chat adds stricter required rule | New agreed rule: previous expected invoice must exist before next generation |
+| SCH-FEE-116 | Generate next even if old outstanding | Mismatch with current conversation decision | Prior invoice must exist (not necessarily paid) for generation; for collection, previous must be settled |
+| SCH-FEE-117 | Configurable block generation | Current chat adds stricter required rule | Agreed rule: previous expected invoice must exist before next generation |
 | SCH-FEE-118 | Auto credit adjustment by tenant config | Not implemented | Manual ApplyCredit exists; auto-adjust not wired |
 | SCH-FEE-119 | Late fee independent of billing cadence | Implemented conceptually | Invoice-line snapshots apply regardless of period |
-| SCH-FEE-120 | Monthly late fee partial-month rule | Not evidenced | Exact >15 days rule not demonstrated |
+| SCH-FEE-120 | Monthly late fee partial-month rule | Not evidenced | Exact `> 15` days rule not demonstrated |
 | SCH-FEE-121 | Quarterly monthly-late-fee worked example | Needs test | Calculator supports Monthly, exact example should be tested |
-| SCH-FEE-122 | Advance payments without invoice | Implemented | Advance payment + wallet ledger |
+| SCH-FEE-122 | Advance payments without invoice | Implemented | Advance payment + wallet ledger verified; AcademicYearId wired on collection excess |
 | SCH-FEE-123 | Advance payment metadata | Implemented | Payment entity stores date/mode/reference/notes/collector |
 | SCH-FEE-124 | Advance increases credit balance | Implemented | WalletLedgerWriter append-only positive ledger row |
 | SCH-FEE-125 | Auto-adjust credit when new invoice generated | Not implemented | ManualOnly priority; no auto-adjust on generation |
-| SCH-FEE-126 | Update invoice status and balance on auto-credit | Partial | Status logic exists in ApplyCredit, not automatic invoice generation |
-| SCH-FEE-127 | Manually apply credit to invoice | Implemented | ApplyCreditToInvoice |
+| SCH-FEE-126 | Update invoice status and balance on auto-credit | Partial | Status logic verified in ApplyCreditToInvoice, not automatic invoice generation |
+| SCH-FEE-127 | Manually apply credit to invoice | Implemented | ApplyCreditToInvoice verified with transaction + student lock + negative cases |
 | SCH-FEE-128 | Transfer credit between siblings with approval | Partial | Transfer command exists; approval workflow needs verification |
 | SCH-FEE-129 | Refund wallet credit | Implemented | Refund wallet debit flow |
-| SCH-FEE-130 | Credit balance report | Implemented | Dapper report query |
+| SCH-FEE-130 | Credit balance report | Implemented | Dapper report query + GetStudentCreditHistory verified |
 | SCH-FEE-131 | Student ledger includes wallet movements | Implemented | Dapper StudentLedger query |
 | SCH-FEE-132 | Credit expiry by AY/FY | Deferred | Expired enum exists; expiry configuration and job not found |
 
@@ -675,7 +674,7 @@ This matrix groups the Notion requirement IDs while keeping every ID visible. St
 
 ### 15.1 Current phase — implement now
 
-1. **Invoice-generation schedule configuration:** build the separate schedule config at Global / ClassGroup / Class / Section scope, with precedence Section > Class > ClassGroup > Global. Student-specific schedule override is not in scope. Global ownership (tenant vs branch) must be decided before schema/migration.
+1. **Invoice-generation schedule configuration:** build the separate schedule config at Global / ClassGroup / Class / Section scope, with precedence `Section > Class > ClassGroup > Global`. Student-specific schedule override is not in scope. Global ownership (tenant vs branch) must be decided before schema/migration.
 2. **Two independent frequencies:** retain `FeeStructureLine.FeeFrequency` for how often a fee head is charged; add a separate `InvoiceGenerationFrequency` for Monthly / Quarterly / HalfYearly / Annual invoice periods.
 3. **Academic Year anchoring:** all period boundaries and cycles derive from AY `StartDate` / `EndDate`; no April hardcoding.
 4. **Period count:** Monthly = 12 periods; Quarterly = Q1–Q4; HalfYearly = H1–H2; Annual = 1 period, for a 12-month AY. Actual labels/dates derive from AY dates.
@@ -775,25 +774,24 @@ The system shall prevent duplicate invoices for the same student, Academic Year,
 6. For a Quarterly invoice schedule, confirm the proposed aggregation rule for Monthly fee lines (three monthly instalments on one quarterly invoice).
 7. When a prior invoice is cancelled, should the same period be regenerated with a new invoice number while retaining the cancelled record? Recommended: retain history and permit one replacement active invoice, enforced by a filtered uniqueness/business guard.
 
-
 ---
 
 ## 16. Cross-cutting safety / quality controls
 
-| Concern | Current source finding | Required attention |
+| Concern | Current finding | Required attention |
 |---|---|---|
-| Tenant / Branch scope | `FeeScopeGuard` exists | Every query/write path, including student enrollment and structure resolution, must preserve tenant + branch scope |
-| RBAC | `HasPermission` exists | In uploaded ZIP, FeeHeads, FeeStructures and Invoices controller actions have `[AllowAnonymous]` with permission attributes commented; this is a security hardening issue |
-| Transactions | MediatR `TransactionBehavior` exists | Validate all business rules before first mutation; avoid error returns after writes |
-| Invoice numbering | `FeeSequenceGenerator` uses `UPDLOCK, HOLDLOCK` | Preserve atomic branch + AY sequence |
-| Wallet concurrency | `WalletLedgerWriter` locks Students row with `UPDLOCK, ROWLOCK` | All wallet-changing operations must use the writer |
+| Tenant / Branch scope | `FeeScopeGuard` / `_tenant.GetTenantId()` and `_branch.GetBranchId()` delegates exist | Every query/write path, including student enrollment and structure resolution, must preserve tenant + branch scope |
+| RBAC | `HasPermission` exists | In development/testing, several controller actions have `[AllowAnonymous]` with permission attributes commented; restore permission checks before production |
+| Transactions | Explicit `BeginTransactionAsync` / `CommitTransactionAsync` / `RollbackTransactionAsync` and `TransactionBehavior` are used | Validate all business rules before first mutation; avoid error returns after writes |
+| Invoice numbering | `InvoiceSequences` keyed on `(BranchId, AcademicYearCode, SequenceType)` | Preserve atomic branch + AY + sequence type numbering for invoices and receipts |
+| Wallet concurrency | `WalletLedgerWriter` locks `dbo.Students` with `UPDLOCK, ROWLOCK` | Keep wallet mutations inside an active transaction using `WalletLedgerWriter` |
 | Money math | `Money.Round` centralizes 2dp rounding | Do not add scattered `Math.Round` calls |
 | Historical invoice immutability | Snapshot columns and structure edit guard exist | Keep invoice snapshots immutable; never rebuild old invoices from current FeeStructure |
 | Payment immutability | Status/reversal approach exists | Do not hard-delete financial history |
-| Audit | Entity/interface present; writer incomplete | Finish `IFinancialAuditWriter` before production audit claims |
+| Audit | Entity/interface present; handler audit calls and `LateFeeLog` waiver write are temporarily commented out | Re-enable `LateFeeLog` writes and complete `IFinancialAuditWriter` before production audit claims |
 | Bulk limits | Existing handlers cap bulk at 500 | Preserve the limit and avoid N+1 unbounded work |
-| Tests | No Fees test project / test files found in supplied ZIP | Add unit/integration acceptance tests before declaring new billing logic verified |
-| Scheduled jobs | Hangfire package is available | Fee recurring generation, reminder and late-fee/overdue jobs are not present in ZIP |
+| Tests | No automated Fees test project / test files in repo | Add unit/integration acceptance tests before declaring new billing logic verified |
+| Scheduled jobs | Hangfire package is available | Fee recurring generation, reminder and late-fee/overdue jobs are not yet wired |
 
 ---
 
@@ -801,7 +799,7 @@ The system shall prevent duplicate invoices for the same student, Academic Year,
 
 Do these in this order to keep the changes modular and testable:
 
-1. **Confirm schedule ownership and define config model:** decide whether Global is tenant-wide or branch-wide; add the Global/ClassGroup/Class/Section schedule config and Section > Class > ClassGroup > Global resolver.
+1. **Confirm schedule ownership and define config model:** decide whether Global is tenant-wide or branch-wide; add the Global/ClassGroup/Class/Section schedule config and `Section > Class > ClassGroup > Global` resolver.
 2. **Build billing-period model:** create normalized period identity and start/end dates for Monthly, Q1–Q4, H1–H2 and Annual, all derived from AY StartDate/EndDate.
 3. **Separate schedule from fee-line cadence:** add a distinct InvoiceGenerationFrequency; retain `FeeStructureLine.FeeFrequency` for the charge cadence.
 4. **Implement period-aware invoice composition:** update `InvoiceBuilder` (or a dedicated composer it calls) to calculate line quantities/amounts for the selected period; exclude OneTime from recurring invoices; test monthly-line aggregation on quarterly invoices.
@@ -810,14 +808,14 @@ Do these in this order to keep the changes modular and testable:
 7. **Admission invoice use case:** separate OneTime Admission invoice with stable `ADMISSION` period label and integrate the Admission workflow before recurring billing.
 8. **Invoice-level payment + sequential collection guard:** keep PaymentAllocation invoice-level; define derived head-wise display/priority if needed; share guard across CollectPayment, BulkRecordPaymentsCsv and ApplyCreditToInvoice; settle cheque and multi-invoice receipt behavior first.
 9. **Transport consistency + proration:** align quote frequency across single/bulk/regenerate; wire proration only after mid-period join/exit rules are approved.
-10. **Security, audit and tests:** fix accidental AllowAnonymous access, implement audit writer, and add acceptance tests for period counts, amount aggregation, missing/cancelled periods, first eligible period, admission blocking, partial payments, credit, cheque, bulk parity and tenant/branch isolation.
+10. **Security, audit and tests:** re-enable RBAC permissions, re-enable `LateFeeLog` and implement `IFinancialAuditWriter`, and add acceptance tests for period counts, amount aggregation, missing/cancelled periods, first eligible period, admission blocking, partial payments, credit, cheque, bulk parity and tenant/branch isolation.
 11. **Future separately:** scheduled jobs, reminders, gateway, PDF/export extensions, credit expiry and advanced reconciliation.
 
 ---
 
 ## 18. Main source references
 
-### Uploaded source
+### Source files
 
 - `src/Application/SchoolERP.Application/Features/Fees/Builders/InvoiceBuilder.cs`
 - `src/Application/SchoolERP.Application/Features/Fees/Builders/PaymentCollector.cs`
@@ -825,6 +823,13 @@ Do these in this order to keep the changes modular and testable:
 - `src/Application/SchoolERP.Application/Features/Fees/Builders/LateFeeCalculator.cs`
 - `src/Application/SchoolERP.Application/Features/Fees/Builders/ProrationCalculator.cs`
 - `src/Application/SchoolERP.Application/Features/Fees/Builders/PeriodLabelBuilder.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Commands/Payment/CollectPayment/CollectPaymentCommandHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Commands/Payment/ApplyCreditToInvoice/ApplyCreditToInvoiceCommandHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Commands/Invoice/MarkOverdueInvoices/MarkOverdueInvoicesCommandHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Commands/Invoice/WaiveLateFee/WaiveLateFeeCommandHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Queries/Payment/GetPaymentReceipt/GetPaymentReceiptQueryHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Queries/Payment/GetPayments/GetPaymentsQueryHandler.cs`
+- `src/Application/SchoolERP.Application/Features/Fees/Queries/Payment/GetStudentCreditHistory/GetStudentCreditHistoryQueryHandler.cs`
 - `src/Infrastructure/SchoolERP.Infrastructure/Services/FeeSequenceGenerator.cs`
 - `src/Infrastructure/SchoolERP.Infrastructure/Services/WalletLedgerWriter.cs`
 - `src/Infrastructure/SchoolERP.Infrastructure/Services/CurrentAcademicYearProvider.cs`

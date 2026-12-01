@@ -8,6 +8,8 @@ using SchoolERP.Domain.Fees.ValueObjects;
 using SchoolERP.Domain.Shared.Results;
 using InvoiceEntity = SchoolERP.Domain.Fees.Entities.Invoice;
 using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
+using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
+using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
 using StudentEnrollmentEntity = SchoolERP.Domain.Student.Entities.StudentEnrollment;
 using StudentCreditLedgerEntity = SchoolERP.Domain.Fees.Entities.StudentCreditLedger;
 using FeeStructureEntity = SchoolERP.Domain.Fees.Entities.FeeStructure;
@@ -64,6 +66,17 @@ public sealed class GetStudentFeeCounterQueryHandler : IRequestHandler<GetStuden
         if (enrollment is null)
             return Error.Validation($"Student {request.StudentId} has no enrollment for the current academic year.");
 
+        var className = await _db.Set<ClassEntity>().AsNoTracking()
+    .Where(c => c.Id == enrollment.ClassId)
+    .Select(c => c.Name)
+    .FirstOrDefaultAsync(ct) ?? string.Empty;
+
+        var sectionName = 
+            await _db.Set<SectionEntity>().AsNoTracking()
+                .Where(s => s.Id == enrollment.SectionId)
+                .Select(s => s.Name)
+                .FirstOrDefaultAsync(ct) ?? string.Empty
+            ;
         // Wallet balance: TOP 1 BalanceAfter ORDER BY Id DESC
         var walletBalance = await _db.Set<StudentCreditLedgerEntity>().AsNoTracking()
             .Where(l => l.StudentId == request.StudentId && l.TenantId == tenantId)
@@ -129,6 +142,8 @@ public sealed class GetStudentFeeCounterQueryHandler : IRequestHandler<GetStuden
             StudentName = $"{student.FirstName} {student.LastName}".Trim(),
             EnrollmentId = student.EnrollmentId,
             ClassId = enrollment.ClassId,
+            ClassName = className,
+            SectionName = sectionName,
             SectionId = enrollment.SectionId,
             FamilyId = student.FamilyId,
             AcademicYearId = ayId,

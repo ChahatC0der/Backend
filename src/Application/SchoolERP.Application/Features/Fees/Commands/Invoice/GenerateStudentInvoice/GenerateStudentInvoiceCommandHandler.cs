@@ -94,14 +94,18 @@ public sealed class GenerateStudentInvoiceCommandHandler
             .Select(i => i.PeriodSequenceNumber!.Value)
             .ToListAsync(ct)).ToHashSet();
 
+        var availableOrPlannedSequences = generatedSequences
+    .Union(orderedSequences)
+    .ToHashSet();
+
         foreach (var period in targetPeriods)
         {
             var missingPreviousPeriods = billingPeriods
-                .Where(p =>
-                    p.SequenceNumber < period.SequenceNumber &&
-                    !generatedSequences.Contains(p.SequenceNumber))
-                .Select(p => p.SequenceNumber)
-                .ToList();
+     .Where(p =>
+         p.SequenceNumber < period.SequenceNumber &&
+         !availableOrPlannedSequences.Contains(p.SequenceNumber))
+     .Select(p => p.SequenceNumber)
+     .ToList();
 
             if (missingPreviousPeriods.Count > 0)
             {

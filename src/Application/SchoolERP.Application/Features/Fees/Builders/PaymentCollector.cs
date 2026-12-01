@@ -41,6 +41,16 @@ public static class PaymentCollector
         if (allocatedSum > request.TotalAmountReceived)
             return Error.Validation($"Allocated {allocatedSum} exceeds total received {request.TotalAmountReceived}.");
 
+        // Inside PaymentCollector.BuildAsync:
+        var duplicateInvoiceIds = request.Allocations
+            .GroupBy(a => a.InvoiceId)
+            .Where(g => g.Count() > 1)
+            .Select(g => g.Key)
+            .ToList();
+
+        if (duplicateInvoiceIds.Count > 0)
+            return Error.Validation($"Duplicate invoice IDs in allocations: {string.Join(", ", duplicateInvoiceIds)}.");
+
         var invoiceIds = request.Allocations.Select(a => a.InvoiceId).Distinct().ToList();
         var invoices = new List<InvoiceEntity>();
         if (invoiceIds.Count > 0)

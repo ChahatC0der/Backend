@@ -24,43 +24,83 @@ public sealed class ApplyCreditToInvoiceCommandHandler : IRequestHandler<ApplyCr
 
     public async Task<Result<InvoiceResponse>> Handle(ApplyCreditToInvoiceCommand request, CancellationToken ct)
     {
-        var scope = FeeScopeGuard.RequireBranch(_tenant, _branch);
-        if (scope.IsFailure) return scope.Error!;
-        var (tenantId, branchId) = scope.Value;
+        var tenantId = _tenant.GetTenantId();
+        if (tenantId == Guid.Empty)
+            return Error.Validation("Tenant context is missing.");
 
-        var invoice = await _db.Set<InvoiceEntity>().Include(i => i.Lines).FirstOrDefaultAsync(i =>
-            i.Id == request.Request.InvoiceId && i.TenantId == tenantId
-            && i.BranchId == branchId && i.DeletedAt == null, ct);
-        if (invoice is null) return Error.NotFound("Invoice", request.Request.InvoiceId.ToString());
+        var branchIdNullable = _branch.GetBranchId();
+        if (!branchIdNullable.HasValue || branchIdNullable.Value == Guid.Empty)
+            return Error.Validation("Branch context is required.");
 
-        if (invoice.Status is InvoiceStatus.Paid or InvoiceStatus.Cancelled)
-            return Error.Conflict($"Cannot apply credit to a {invoice.Status} invoice.");
+        var branchId = branchIdNullable.Value;
 
-        var outstanding = Money.Round(invoice.NetPayable - (invoice.PaidAmount + invoice.CreditAppliedAmount));
-        if (outstanding <= 0) return Error.Conflict("Invoice has no outstanding balance.");
-        if (request.Request.AmountToApply > outstanding)
-            return Error.Validation($"Amount exceeds outstanding of {outstanding}.");
+        if (request.Request.AmountToApply <= 0)
+            return Error.Validation("Amount to apply must be greater than zero.");
 
-        var walletResult = await _wallet.ApplyAsync(new WalletOperation(
-            StudentId: invoice.StudentId,
-            TenantId: tenantId,
-            AcademicYearId: invoice.AcademicYearId,
-            Delta: -request.Request.AmountToApply,
-            Type: CreditTransactionType.ManualAdjustment,
-            ReferenceInvoiceId: invoice.Id,
-            Reason: $"Applied to invoice {invoice.InvoiceNumber}"), ct);
-        if (walletResult.IsFailure) return walletResult.Error!;
+        var amountToApply = Money.Round(request.Request.AmountToApply);
 
-        invoice.CreditAppliedAmount = Money.Round(invoice.CreditAppliedAmount + request.Request.AmountToApply);
-        invoice.Status = invoice.PaidAmount + invoice.CreditAppliedAmount >= invoice.NetPayable
-            ? InvoiceStatus.Paid
-            : InvoiceStatus.PartiallyPaid;
-        invoice.UpdatedAt = DateTime.UtcNow;
+        await _db.BeginTransactionAsync(ct);
+        try
+        {
+            var invoice = await _db.Set<InvoiceEntity>().Include(i => i.Lines).FirstOrDefaultAsync(i =>
+                i.Id == request.Request.InvoiceId && i.TenantId == tenantId
+                && i.BranchId == branchId && i.DeletedAt == null, ct);
+            if (invoice is null)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return Error.NotFound("Invoice", request.Request.InvoiceId.ToString());
+            }
 
-        await _db.SaveChangesAsync(ct);
+            if (invoice.Status is InvoiceStatus.Paid or InvoiceStatus.Cancelled)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return Error.Conflict($"Cannot apply credit to a {invoice.Status} invoice.");
+            }
 
-        // TODO (audit): await _auditWriter.LogAsync("Invoices", invoice.Id, FinancialAuditAction.Adjust, null, new { CreditApplied = request.Request.AmountToApply }, ct);
+            var outstanding = Money.Round(invoice.NetPayable - (invoice.PaidAmount + invoice.CreditAppliedAmount));
+            if (outstanding <= 0)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return Error.Conflict("Invoice has no outstanding balance.");
+            }
 
-        return Result.Success(InvoiceResponseFactory.ToResponse(invoice));
+            if (amountToApply > outstanding)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return Error.Validation($"Amount exceeds outstanding of {outstanding}.");
+            }
+
+            var walletResult = await _wallet.ApplyAsync(new WalletOperation(
+                StudentId: invoice.StudentId,
+                TenantId: tenantId,
+                AcademicYearId: invoice.AcademicYearId,
+                Delta: -amountToApply,
+                Type: CreditTransactionType.ManualAdjustment,
+                ReferenceInvoiceId: invoice.Id,
+                Reason: $"Applied to invoice {invoice.InvoiceNumber}"), ct);
+            if (walletResult.IsFailure)
+            {
+                await _db.RollbackTransactionAsync(CancellationToken.None);
+                return walletResult.Error!;
+            }
+
+            invoice.CreditAppliedAmount = Money.Round(invoice.CreditAppliedAmount + amountToApply);
+            invoice.Status = invoice.PaidAmount + invoice.CreditAppliedAmount >= invoice.NetPayable
+                ? InvoiceStatus.Paid
+                : InvoiceStatus.PartiallyPaid;
+            invoice.UpdatedAt = DateTime.UtcNow;
+
+            await _db.SaveChangesAsync(ct);
+            await _db.CommitTransactionAsync(ct);
+
+            // TODO (audit): await _auditWriter.LogAsync("Invoices", invoice.Id, FinancialAuditAction.Adjust, null, new { CreditApplied = amountToApply }, ct);
+
+            return Result.Success(InvoiceResponseFactory.ToResponse(invoice));
+        }
+        catch
+        {
+            await _db.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

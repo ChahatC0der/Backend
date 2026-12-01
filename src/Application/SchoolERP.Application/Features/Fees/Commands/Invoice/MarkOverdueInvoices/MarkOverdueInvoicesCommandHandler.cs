@@ -20,13 +20,17 @@ public sealed class MarkOverdueInvoicesCommandHandler : IRequestHandler<MarkOver
 
     public async Task<Result<int>> Handle(MarkOverdueInvoicesCommand request, CancellationToken ct)
     {
-        var scope = FeeScopeGuard.RequireBranch(_tenant, _branch);
-        if (scope.IsFailure) return scope.Error!;
-        var (tenantId, branchId) = scope.Value;
+        var tenantId = _tenant.GetTenantId();
+        if (tenantId == Guid.Empty)
+            return Error.Validation("Tenant context is missing.");
 
+        var branchIdNullable = _branch.GetBranchId();
+        if (!branchIdNullable.HasValue || branchIdNullable.Value == Guid.Empty)
+            return Error.Validation("Branch context is required.");
+
+        var branchId = branchIdNullable.Value;
         var now = DateTime.UtcNow;
 
-        // --- Read everything into memory first (validate-all-before-mutate) ---
         var query = _db.Set<InvoiceEntity>().Where(i =>
             i.TenantId == tenantId
             && i.BranchId == branchId
@@ -39,21 +43,27 @@ public sealed class MarkOverdueInvoicesCommandHandler : IRequestHandler<MarkOver
             query = query.Where(i => i.AcademicYearId == request.AcademicYearId.Value);
 
         var candidates = await query.ToListAsync(ct);
-
         if (candidates.Count == 0)
             return Result.Success(0);
 
-        // --- Mutations ---
-        foreach (var inv in candidates)
+        await _db.BeginTransactionAsync(ct);
+        try
         {
-            inv.Status = InvoiceStatus.Overdue;
-            inv.UpdatedAt = now;
+            foreach (var inv in candidates)
+            {
+                inv.Status = InvoiceStatus.Overdue;
+                inv.UpdatedAt = now;
+            }
+
+            await _db.SaveChangesAsync(ct);
+            await _db.CommitTransactionAsync(ct);
+
+            return Result.Success(candidates.Count);
         }
-
-        await _db.SaveChangesAsync(ct);
-
-        // TODO (audit): await _auditWriter.LogAsync("Invoices", 0, FinancialAuditAction.Update, null, new { FlippedToOverdue = candidates.Count }, ct);
-
-        return Result.Success(candidates.Count);
+        catch
+        {
+            await _db.RollbackTransactionAsync(CancellationToken.None);
+            throw;
+        }
     }
 }

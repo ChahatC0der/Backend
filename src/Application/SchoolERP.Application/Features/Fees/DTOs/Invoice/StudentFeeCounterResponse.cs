@@ -7,6 +7,8 @@ public sealed class StudentFeeCounterResponse
     public string EnrollmentId { get; set; } = string.Empty;
     public long ClassId { get; set; }
     public long? SectionId { get; set; }
+    public string ClassName { get; set; } = string.Empty;
+    public string SectionName { get; set; } = string.Empty;
     public long? FamilyId { get; set; }
 
     public long AcademicYearId { get; set; }
