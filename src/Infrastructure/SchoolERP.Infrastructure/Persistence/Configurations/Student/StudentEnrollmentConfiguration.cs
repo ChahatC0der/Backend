@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using StudentEnrollmentEntity = SchoolERP.Domain.Student.Entities.StudentEnrollment;
-using SchoolERP.Domain.Student.Entities;
 using SchoolERP.Infrastructure.Persistence.Configurations.Common;
 
 namespace SchoolERP.Infrastructure.Persistence.Configurations.Student;
@@ -28,9 +27,10 @@ public class StudentEnrollmentConfiguration : BaseBranchOnlyEntityConfiguration<
             .HasForeignKey(x => x.StudentId)
             .OnDelete(DeleteBehavior.Cascade);
 
-
-        builder.HasIndex(x => new { x.StudentId, x.AcademicYearId }).IsUnique();
         builder.HasIndex(x => new { x.ClassId, x.SectionId, x.AcademicYearId });
-        builder.HasIndex(x => new { x.StudentId, x.IsCurrent }).HasFilter("[IsCurrent] = 1");
+        builder.HasIndex(x => x.StudentId)
+            .HasDatabaseName("UQ_StudentEnrollments_StudentId_Current")
+            .IsUnique()
+            .HasFilter("[IsCurrent] = 1");
     }
 }

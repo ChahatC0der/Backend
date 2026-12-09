@@ -13,6 +13,7 @@ public class EnquiryConfiguration : BaseBranchOnlyEntityConfiguration<EnquiryEnt
 
         builder.ToTable("Enquiries");
 
+        builder.Property(x => x.TenantId).IsRequired();
         builder.Property(x => x.Source).HasMaxLength(50).IsRequired();
         builder.Property(x => x.StudentFirstName).HasMaxLength(255);
         builder.Property(x => x.StudentLastName).HasMaxLength(255);
@@ -22,6 +23,7 @@ public class EnquiryConfiguration : BaseBranchOnlyEntityConfiguration<EnquiryEnt
         builder.Property(x => x.Message).HasColumnType("nvarchar(max)");
         builder.Property(x => x.Status).HasMaxLength(20).IsRequired().HasDefaultValue("new");
 
+        builder.HasIndex(x => x.TenantId);
         builder.HasIndex(x => new { x.BranchId, x.Status });
         builder.HasIndex(x => x.Mobile);
         builder.HasIndex(x => x.AssignedTo);

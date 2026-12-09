@@ -1,4 +1,5 @@
 ﻿using SchoolERP.Domain.Common;
+using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
 
 namespace SchoolERP.Domain.Student.Admission.Entities;
 
@@ -10,7 +11,7 @@ public class Admission : BranchEntity, IMustHaveTenant
     // Source links
     public long? RegistrationId { get; set; }
     public long? EnquiryId { get; set; }
-    public long? StudentId { get; set; }
+    public long StudentId { get; set; }
 
     // Academic placement
     public long ClassId { get; set; }
@@ -21,7 +22,6 @@ public class Admission : BranchEntity, IMustHaveTenant
     public string? AdmissionNumber { get; set; }
     public string? RollNumber { get; set; }
     public DateOnly? JoiningDate { get; set; }
-    public string? PreviousSchool { get; set; }
 
     // First fee
     public bool FirstFeePaid { get; set; }
@@ -43,5 +43,6 @@ public class Admission : BranchEntity, IMustHaveTenant
     public string Status { get; set; } = "in_progress";
 
     // Navigation
+    public StudentEntity Student { get; set; } = null!;
     public ICollection<AdmissionAuditLog> AuditLogs { get; set; } = new List<AdmissionAuditLog>();
 }

@@ -2,8 +2,9 @@
 
 namespace SchoolERP.Domain.Student.Enquiry.Entities;
 
-public class Enquiry : BranchEntity
+public class Enquiry : BranchEntity, IMustHaveTenant
 {
+    public Guid TenantId { get; set; }
     public DateTime EnquiryDate { get; set; } = DateTime.UtcNow;
     public string Source { get; set; } = string.Empty;
     public string? StudentFirstName { get; set; }

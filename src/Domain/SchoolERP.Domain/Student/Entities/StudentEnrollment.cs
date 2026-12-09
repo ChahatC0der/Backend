@@ -2,7 +2,7 @@ using SchoolERP.Domain.Common;
 
 namespace SchoolERP.Domain.Student.Entities;
 
-public class StudentEnrollment : BranchEntity,IMustHaveTenant
+public class StudentEnrollment : BranchEntity, IMustHaveTenant
 {
     public Guid TenantId { get; set; }
     public long StudentId { get; set; }
