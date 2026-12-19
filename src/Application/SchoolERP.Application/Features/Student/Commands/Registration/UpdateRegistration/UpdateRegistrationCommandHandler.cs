@@ -1,11 +1,11 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
+using SchoolERP.Application.Features.Student.Builders;
 using SchoolERP.Application.Features.Student.DTOs;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
+using AcademicYearEntity = SchoolERP.Domain.Academic.Entities.AcademicYear;
 using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
 using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
 using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
@@ -16,125 +16,79 @@ public class UpdateRegistrationCommandHandler : IRequestHandler<UpdateRegistrati
 {
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
-    private readonly ICurrentTenantService _tenantService;
-    private readonly ICurrentUserService _currentUserService;
 
-    public UpdateRegistrationCommandHandler(
-        IApplicationDbContext dbContext,
-        ICurrentBranchService branchService,
-        ICurrentTenantService tenantService,
-        ICurrentUserService currentUserService)
+    public UpdateRegistrationCommandHandler(IApplicationDbContext dbContext, ICurrentBranchService branchService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
-        _tenantService = tenantService;
-        _currentUserService = currentUserService;
     }
 
-    public async Task<Result<RegistrationResponse>> Handle(UpdateRegistrationCommand command, CancellationToken cancellationToken)
+    public async Task<Result<RegistrationResponse>> Handle(UpdateRegistrationCommand command, CancellationToken ct)
     {
         var request = command.Request;
         var branchId = _branchService.GetBranchId();
-        var tenantId = _tenantService.GetTenantId();
-
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        var entityResult = await _dbContext.GetEntityAsync<RegistrationEntity>(
-            r => r.Id == request.Id && r.BranchId == branchId.Value && !r.IsDeleted,
-            "Registration", request.Id.ToString(), cancellationToken);
-        if (entityResult.IsFailure) return entityResult.Error;
+        var reg = await _dbContext.Set<RegistrationEntity>()
+            .Include(r => r.Student)
+                .ThenInclude(s => s.Family)
+                    .ThenInclude(f => f!.Parents)
+            .FirstOrDefaultAsync(r => r.Id == request.Id && r.BranchId == branchId.Value && !r.IsDeleted, ct);
 
-        var registration = entityResult.Value;
+        if (reg is null) return Error.NotFound("Registration", request.Id.ToString());
+        // TODO Phase 2: revert to ("draft" or "submitted")
+        if (reg.Status is not ("submitted" or "approved"))
+            return Error.Conflict($"Cannot edit registration in '{reg.Status}' status.");
 
-        if (registration.Status != "draft" && registration.Status != "submitted")
-            return Error.Conflict($"Cannot edit registration in '{registration.Status}' status.");
+        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(request.AcademicYearId, ct);
+        if (ayErr != null) return ayErr;
+
+        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(request.ClassId, ct);
+        if (classErr != null) return classErr;
 
         if (request.SectionId.HasValue)
         {
-            var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId.Value, cancellationToken);
-            if (secErr != null) return Error.NotFound("Section", request.SectionId.Value.ToString());
+            var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId.Value, ct);
+            if (secErr != null) return secErr;
         }
 
-        var oldValues = System.Text.Json.JsonSerializer.Serialize(new
-        {
-            registration.StudentFirstName,
-            registration.ParentPrimaryMobile,
-            registration.ClassId,
-            registration.SectionId
-        });
+        var now = DateTime.UtcNow;
 
-        registration.AcademicYearId = request.AcademicYearId;
-        registration.ClassId = request.ClassId;
-        registration.SectionId = request.SectionId;
-        registration.StudentFirstName = request.StudentFirstName;
-        registration.StudentLastName = request.StudentLastName;
-        registration.DateOfBirth = request.DateOfBirth;
-        registration.ParentPrimaryMobile = request.ParentPrimaryMobile;
-        registration.Gender = request.Gender;
-        registration.Birthplace = request.Birthplace;
-        registration.Nationality = request.Nationality;
-        registration.MotherTongue = request.MotherTongue;
-        registration.Religion = request.Religion;
-        registration.AadharNumber = request.AadharNumber;
-        registration.FatherName = request.FatherName;
-        registration.FatherMobile = request.FatherMobile;
-        registration.FatherEmail = request.FatherEmail;
-        registration.FatherOccupation = request.FatherOccupation;
-        registration.MotherName = request.MotherName;
-        registration.MotherMobile = request.MotherMobile;
-        registration.MotherEmail = request.MotherEmail;
-        registration.MotherOccupation = request.MotherOccupation;
-        registration.GuardianName = request.GuardianName;
-        registration.GuardianMobile = request.GuardianMobile;
-        registration.GuardianEmail = request.GuardianEmail;
-        registration.GuardianOccupation = request.GuardianOccupation;
-        registration.ParentPrimaryEmail = request.ParentPrimaryEmail;
-        registration.PresentAddress = request.PresentAddress;
-        registration.PermanentAddress = request.PermanentAddress;
-        registration.IsPermanentSame = request.IsPermanentSame;
-        registration.PreviousSchool = request.PreviousSchool;
-        registration.PreviousBoard = request.PreviousBoard;
-        registration.PreviousPercentage = request.PreviousPercentage;
-        registration.PreviousYearPassing = request.PreviousYearPassing;
-        registration.TransferCertificateUrl = request.TransferCertificateUrl;
-        registration.Source = request.Source;
-        registration.MedicalConditions = request.MedicalConditions;
-        registration.CustomFields = request.CustomFields;
-        registration.UpdatedAt = DateTime.UtcNow;
+        // Registration fields
+        reg.AcademicYearId = request.AcademicYearId;
+        reg.ClassId = request.ClassId;
+        reg.SectionId = request.SectionId;
+        reg.Source = request.Source?.Trim();
+        reg.UpdatedAt = now;
 
-        var userId = _currentUserService.GetUserId() ?? 0;
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Registration",
-        //    Action = "update",
-        //    OldValues = oldValues,
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new
-        //    {
-        //        registration.StudentFirstName,
-        //        registration.ParentPrimaryMobile,
-        //        registration.ClassId,
-        //        registration.SectionId
-        //    }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
+        // Linked Student fields
+        var s = reg.Student;
+        s.FirstName = request.FirstName.Trim();
+        s.LastName = string.IsNullOrWhiteSpace(request.LastName) ? null : request.LastName.Trim();
+        s.DateOfBirth = request.DateOfBirth;
+        s.GenderId = request.GenderId;
+        s.BloodGroupId = request.BloodGroupId;
+        s.NationalityId = request.NationalityId;
+        s.ReligionId = request.ReligionId;
+        s.MotherTongueId = request.MotherTongueId;
+        s.Birthplace = request.Birthplace?.Trim();
+        s.AadharNumber = request.AadharNumber?.Trim();
+        s.PersonalEmail = request.PersonalEmail?.Trim();
+        s.PersonalMobile = request.PersonalMobile?.Trim();
+        s.AlternateMobile = request.AlternateMobile?.Trim();
+        s.PresentAddress = request.PresentAddress?.Trim();
+        s.IsPermanentSame = request.IsPermanentSame;
+        s.PermanentAddress = request.IsPermanentSame ? request.PresentAddress?.Trim() : request.PermanentAddress?.Trim();
+        s.PreviousSchool = request.PreviousSchool?.Trim();
+        s.PreviousBoard = request.PreviousBoard?.Trim();
+        s.PreviousPercentage = request.PreviousPercentage;
+        s.PreviousYearPassing = request.PreviousYearPassing;
+        s.TransferCertificateUrl = request.TransferCertificateUrl?.Trim();
+        s.MedicalConditions = request.MedicalConditions?.Trim();
+        s.CustomFields = request.CustomFields;
+        s.UpdatedAt = now;
 
-        var response = registration.Adapt<RegistrationResponse>();
-        return Result.Success(await FillComputedAsync(response, cancellationToken));
-    }
-
-    private async Task<RegistrationResponse> FillComputedAsync(RegistrationResponse r, CancellationToken ct)
-    {
-        var className = await _dbContext.Set<ClassEntity>().AsNoTracking()
-            .Where(c => c.Id == r.ClassId).Select(c => c.Name).FirstOrDefaultAsync(ct);
-
-        string? sectionName = null;
-        if (r.SectionId.HasValue)
-            sectionName = await _dbContext.Set<SectionEntity>().AsNoTracking()
-                .Where(s => s.Id == r.SectionId.Value).Select(s => s.Name).FirstOrDefaultAsync(ct);
-
-        return r with { ClassName = className, SectionName = sectionName };
+        return Result.Success(await ApplicantProfileBuilder.BuildRegistrationResponseAsync(_dbContext, reg, s, ct));
     }
 }

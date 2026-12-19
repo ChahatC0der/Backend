@@ -53,6 +53,5 @@ public class Student : BranchEntity, IMustHaveTenant
     // Navigation
     public Family? Family { get; set; }
     public ICollection<StudentEnrollment> Enrollments { get; set; } = new List<StudentEnrollment>();
-    public ICollection<Parent> Parents { get; set; } = new List<Parent>();
     public ICollection<StudentDocument> Documents { get; set; } = new List<StudentDocument>();
 }

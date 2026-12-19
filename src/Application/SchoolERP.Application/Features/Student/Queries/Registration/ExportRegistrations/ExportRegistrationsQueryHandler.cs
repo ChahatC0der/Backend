@@ -1,5 +1,4 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Student.DTOs;
@@ -27,13 +26,28 @@ public class ExportRegistrationsQueryHandler : IRequestHandler<ExportRegistratio
     public async Task<Result<byte[]>> Handle(ExportRegistrationsQuery query, CancellationToken cancellationToken)
     {
         var branchId = _branchService.GetBranchId();
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Conflict("Please Choose a Branch");
 
         var items = await _dbContext.Set<RegistrationEntity>()
             .AsNoTracking()
-            .Where(r => r.BranchId == branchId && !r.IsDeleted)
+            .Where(r => r.BranchId == branchId.Value && !r.IsDeleted)
             .OrderByDescending(r => r.CreatedAt)
-            .ProjectToType<RegistrationLightResponse>()
+            .Select(r => new RegistrationLightResponse(
+                r.Id,
+                r.StudentId,
+                r.RegistrationNumber,
+                (r.Student.FirstName + " " + (r.Student.LastName ?? "")).Trim(),
+                r.Student.Family != null
+                    ? r.Student.Family.Parents
+                        .Where(p => p.IsPrimary)
+                        .Select(p => p.Mobile)
+                        .FirstOrDefault()
+                    : null,
+                r.ClassId,
+                r.Status,
+                r.CreatedAt
+            ))
             .ToListAsync(cancellationToken);
 
         var excelExport = _excelExportService.Export(items, "Registrations");

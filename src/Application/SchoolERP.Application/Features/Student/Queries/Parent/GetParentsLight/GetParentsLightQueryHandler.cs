@@ -5,7 +5,6 @@ using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Student.DTOs;
 using SchoolERP.Domain.Shared.Results;
 using ParentEntity = SchoolERP.Domain.Student.Entities.Parent;
-using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
 
 namespace SchoolERP.Application.Features.Student.Queries.Parent.GetParentsLight;
 
@@ -20,23 +19,21 @@ public class GetParentsLightQueryHandler : IRequestHandler<GetParentsLightQuery,
         _branchService = branchService;
     }
 
-    public async Task<Result<List<ParentLightResponse>>> Handle(GetParentsLightQuery query, CancellationToken cancellationToken)
+    public async Task<Result<List<ParentLightResponse>>> Handle(GetParentsLightQuery query, CancellationToken ct)
     {
-        var branchId = _branchService.GetBranchId() ?? Guid.Empty;
+        var branchId = _branchService.GetBranchId();
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
-        var studentExists = await _dbContext.Set<StudentEntity>()
-            .AnyAsync(s => s.Id == query.StudentId && s.BranchId == branchId && !s.IsDeleted, cancellationToken);
-        if (!studentExists)
-            return Error.NotFound("Student", query.StudentId.ToString());
-
-        var items = await _dbContext.Set<ParentEntity>()
+        var q = _dbContext.Set<ParentEntity>()
             .AsNoTracking()
-            .Where(p => p.StudentId == query.StudentId && !p.IsDeleted)
-            .OrderByDescending(p => p.IsPrimary)
-            .ThenBy(p => p.ParentType)
-            .ProjectToType<ParentLightResponse>()
-            .ToListAsync(cancellationToken);
+            .Where(p => p.BranchId == branchId.Value && !p.IsDeleted);
 
-        return Result.Success(items);
+        var list = await q
+            .OrderByDescending(p => p.IsPrimary)
+            .ThenBy(p => p.FirstName)
+            .ToListAsync(ct);
+
+        return Result.Success(list.Adapt<List<ParentLightResponse>>());
     }
 }

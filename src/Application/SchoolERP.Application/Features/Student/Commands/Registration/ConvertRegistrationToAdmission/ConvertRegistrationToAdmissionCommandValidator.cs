@@ -2,7 +2,8 @@
 
 namespace SchoolERP.Application.Features.Student.Commands.Registration.ConvertRegistrationToAdmission;
 
-public class ConvertRegistrationToAdmissionCommandValidator : AbstractValidator<ConvertRegistrationToAdmissionCommand>
+public class ConvertRegistrationToAdmissionCommandValidator
+    : AbstractValidator<ConvertRegistrationToAdmissionCommand>
 {
     public ConvertRegistrationToAdmissionCommandValidator()
     {

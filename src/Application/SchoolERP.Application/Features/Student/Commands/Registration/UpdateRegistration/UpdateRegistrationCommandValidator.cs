@@ -9,7 +9,6 @@ public class UpdateRegistrationCommandValidator : AbstractValidator<UpdateRegist
         RuleFor(x => x.Request.Id).GreaterThan(0);
         RuleFor(x => x.Request.AcademicYearId).GreaterThan(0);
         RuleFor(x => x.Request.ClassId).GreaterThan(0);
-        RuleFor(x => x.Request.StudentFirstName).NotEmpty().MaximumLength(255);
-        RuleFor(x => x.Request.ParentPrimaryMobile).NotEmpty().MaximumLength(20);
+        RuleFor(x => x.Request.FirstName).NotEmpty().MaximumLength(255);
     }
 }

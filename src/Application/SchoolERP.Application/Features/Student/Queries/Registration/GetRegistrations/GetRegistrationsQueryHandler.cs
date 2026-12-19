@@ -1,14 +1,11 @@
 ﻿using MediatR;
-using Mapster;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.DTOs;
 using SchoolERP.Application.Common.Interfaces;
+using SchoolERP.Application.Features.Student.Builders;
 using SchoolERP.Application.Features.Student.DTOs;
 using SchoolERP.Domain.Shared.Results;
-using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
-using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
 using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
-using UserEntity = SchoolERP.Domain.Rbac.Entities.User;
 
 namespace SchoolERP.Application.Features.Student.Queries.Registration.GetRegistrations;
 
@@ -23,30 +20,22 @@ public class GetRegistrationsQueryHandler : IRequestHandler<GetRegistrationsQuer
         _branchService = branchService;
     }
 
-    public async Task<Result<PagedResponse<RegistrationResponse>>> Handle(GetRegistrationsQuery query, CancellationToken cancellationToken)
+    public async Task<Result<PagedResponse<RegistrationResponse>>> Handle(GetRegistrationsQuery query, CancellationToken ct)
     {
+        var request = query.Request;
         var branchId = _branchService.GetBranchId();
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        var request = query.Request;
-
         var q = _dbContext.Set<RegistrationEntity>()
             .AsNoTracking()
+            .Include(r => r.Student)
+                .ThenInclude(s => s.Family)
+                    .ThenInclude(f => f!.Parents)
             .Where(r => r.BranchId == branchId.Value && !r.IsDeleted);
 
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var s = request.SearchTerm.ToLower();
-            q = q.Where(r =>
-                r.RegistrationNumber.ToLower().Contains(s) ||
-                r.StudentFirstName.ToLower().Contains(s) ||
-                (r.StudentLastName != null && r.StudentLastName.ToLower().Contains(s)) ||
-                r.ParentPrimaryMobile.Contains(s));
-        }
-
         if (!string.IsNullOrWhiteSpace(request.Status))
-            q = q.Where(r => r.Status == request.Status);
+            q = q.Where(r => r.Status == request.Status.Trim());
 
         if (request.ClassId.HasValue)
             q = q.Where(r => r.ClassId == request.ClassId.Value);
@@ -60,52 +49,38 @@ public class GetRegistrationsQueryHandler : IRequestHandler<GetRegistrationsQuer
         if (request.ToDate.HasValue)
             q = q.Where(r => r.CreatedAt <= request.ToDate.Value);
 
-        q = request.SortBy?.ToLower() switch
+        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
         {
-            "studentname" => request.SortOrder?.ToLower() == "desc" ? q.OrderByDescending(r => r.StudentFirstName) : q.OrderBy(r => r.StudentFirstName),
-            "status" => request.SortOrder?.ToLower() == "desc" ? q.OrderByDescending(r => r.Status) : q.OrderBy(r => r.Status),
-            "regnumber" => request.SortOrder?.ToLower() == "desc" ? q.OrderByDescending(r => r.RegistrationNumber) : q.OrderBy(r => r.RegistrationNumber),
-            _ => q.OrderByDescending(r => r.CreatedAt)
-        };
+            var term = request.SearchTerm.Trim();
+            q = q.Where(r =>
+                r.RegistrationNumber.Contains(term) ||
+                r.Student.FirstName.Contains(term) ||
+                (r.Student.LastName != null && r.Student.LastName.Contains(term)) ||
+                (r.Student.Family != null && r.Student.Family.Parents.Any(p =>
+                    (p.Mobile != null && p.Mobile.Contains(term)) ||
+                    p.FirstName.Contains(term))));
+        }
 
-        var totalCount = await q.CountAsync(cancellationToken);
+        var totalCount = await q.CountAsync(ct);
 
-        var rawItems = await q
+        var items = await q
+            .OrderByDescending(r => r.CreatedAt)
             .Skip((request.Page - 1) * request.Size)
             .Take(request.Size)
-            .ToListAsync(cancellationToken);
+            .ToListAsync(ct);
 
-        var classIds = rawItems.Select(x => x.ClassId).Distinct().ToList();
-        var sectionIds = rawItems.Where(x => x.SectionId.HasValue).Select(x => x.SectionId!.Value).Distinct().ToList();
-        var userIds = rawItems.Where(x => x.InterviewerId.HasValue).Select(x => x.InterviewerId!.Value)
-            .Concat(rawItems.Where(x => x.ApprovedBy.HasValue).Select(x => x.ApprovedBy!.Value))
-            .Distinct().ToList();
-
-        var classNames = await _dbContext.Set<ClassEntity>().AsNoTracking()
-            .Where(c => classIds.Contains(c.Id)).ToDictionaryAsync(c => c.Id, c => c.Name, cancellationToken);
-        var sectionNames = await _dbContext.Set<SectionEntity>().AsNoTracking()
-            .Where(s => sectionIds.Contains(s.Id)).ToDictionaryAsync(s => s.Id, s => s.Name, cancellationToken);
-        var userNames = await _dbContext.Set<UserEntity>().AsNoTracking()
-            .Where(u => userIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.Name, cancellationToken);
-
-        var data = rawItems.Select(r =>
+        var responses = new List<RegistrationResponse>(items.Count);
+        foreach (var reg in items)
         {
-            var dto = r.Adapt<RegistrationResponse>();
-            return dto with
-            {
-                ClassName = classNames.TryGetValue(r.ClassId, out var cn) ? cn : null,
-                SectionName = r.SectionId.HasValue && sectionNames.TryGetValue(r.SectionId.Value, out var sn) ? sn : null,
-                InterviewerName = r.InterviewerId.HasValue && userNames.TryGetValue(r.InterviewerId.Value, out var inName) ? inName : null,
-                ApprovedByName = r.ApprovedBy.HasValue && userNames.TryGetValue(r.ApprovedBy.Value, out var an) ? an : null
-            };
-        }).ToList();
+            responses.Add(await ApplicantProfileBuilder.BuildRegistrationResponseAsync(_dbContext, reg, reg.Student, ct));
+        }
 
         return Result.Success(new PagedResponse<RegistrationResponse>
         {
-            Data = data,
-            TotalCount = totalCount,
+            Data = responses,
             Page = request.Page,
-            Size = request.Size
+            Size = request.Size,
+            TotalCount = totalCount
         });
     }
 }

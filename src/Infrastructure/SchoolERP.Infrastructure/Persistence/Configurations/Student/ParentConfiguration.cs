@@ -2,7 +2,6 @@
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SchoolERP.Domain.Student.Entities;
 using SchoolERP.Infrastructure.Persistence.Configurations.Common;
-using StaffEntity = SchoolERP.Domain.Staff.Entities.Staff;
 
 namespace SchoolERP.Infrastructure.Persistence.Configurations.Student;
 
@@ -15,6 +14,7 @@ public class ParentConfiguration : BaseEntityConfiguration<Parent>
         builder.ToTable("Parents");
 
         builder.Property(x => x.TenantId).IsRequired();
+        builder.Property(x => x.FamilyId).IsRequired();
         builder.Property(x => x.StaffId).IsRequired(false);
         builder.Property(x => x.ParentType).HasMaxLength(20).IsRequired();
         builder.Property(x => x.FirstName).HasMaxLength(255).IsRequired();
@@ -24,21 +24,23 @@ public class ParentConfiguration : BaseEntityConfiguration<Parent>
         builder.Property(x => x.Occupation).HasMaxLength(255);
         builder.Property(x => x.IsPrimary).HasDefaultValue(false);
 
-        builder.HasOne(x => x.Student)
-            .WithMany(s => s.Parents)
-            .HasForeignKey(x => x.StudentId)
-            .OnDelete(DeleteBehavior.Cascade);
+        builder.HasOne(x => x.Family)
+            .WithMany(f => f.Parents)
+            .HasForeignKey(x => x.FamilyId)
+            .OnDelete(DeleteBehavior.NoAction);
 
-        // 🔥 Staff relationship
         builder.HasOne(x => x.Staff)
             .WithMany()
             .HasForeignKey(x => x.StaffId)
-            .OnDelete(DeleteBehavior.SetNull);
+            .OnDelete(DeleteBehavior.NoAction);
 
-        builder.HasIndex(x => x.StudentId);
+        builder.HasIndex(x => x.FamilyId);
         builder.HasIndex(x => x.Mobile);
         builder.HasIndex(x => x.Email);
-        builder.HasIndex(x => x.UserId);
         builder.HasIndex(x => x.StaffId).HasFilter("[StaffId] IS NOT NULL");
+        builder.HasIndex(x => x.FamilyId)
+            .HasDatabaseName("UQ_Parents_FamilyId_Primary")
+            .IsUnique()
+            .HasFilter("[IsPrimary] = 1");
     }
 }

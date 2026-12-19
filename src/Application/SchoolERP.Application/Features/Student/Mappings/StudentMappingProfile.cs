@@ -22,7 +22,6 @@ public class StudentMappingProfile : IRegister
             .Ignore(dest => dest.DeletedAt)
             .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Enrollments)
-            .Ignore(dest => dest.Parents)
             .Ignore(dest => dest.Documents);
 
         config.NewConfig<UpdateStudentRequest, StudentEntity>()
@@ -35,7 +34,6 @@ public class StudentMappingProfile : IRegister
             .Ignore(dest => dest.DeletedAt)
             .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Enrollments)
-            .Ignore(dest => dest.Parents)
             .Ignore(dest => dest.Documents);
 
         config.NewConfig<PatchStudentRequest, StudentEntity>()
@@ -48,12 +46,16 @@ public class StudentMappingProfile : IRegister
             .Ignore(dest => dest.DeletedAt)
             .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Enrollments)
-            .Ignore(dest => dest.Parents)
             .Ignore(dest => dest.Documents);
 
         config.NewConfig<StudentEntity, StudentResponse>()
             .Map(dest => dest.FamilyName,
-                src => src.Family != null ? src.Family.HeadName : null);
+                src => src.Family != null
+                    ? src.Family.Parents
+                        .Where(p => p.IsPrimary)
+                        .Select(p => (p.FirstName + " " + (p.LastName ?? "")).Trim())
+                        .FirstOrDefault()
+                    : null);
 
         config.NewConfig<StudentEntity, StudentLightResponse>()
             .Map(dest => dest.FullName,
@@ -66,27 +68,28 @@ public class StudentMappingProfile : IRegister
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Student)
+            .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Staff);
 
         config.NewConfig<UpdateParentRequest, ParentEntity>()
             .Ignore(dest => dest.Id)
+            .Ignore(dest => dest.FamilyId)
             .Ignore(dest => dest.CreatedAt)
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Student)
+            .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Staff);
 
         config.NewConfig<PatchParentRequest, ParentEntity>()
             .Ignore(dest => dest.Id)
-            .Ignore(dest => dest.StudentId)
+            .Ignore(dest => dest.FamilyId)
             .Ignore(dest => dest.TenantId)
             .Ignore(dest => dest.CreatedAt)
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Student)
+            .Ignore(dest => dest.Family)
             .Ignore(dest => dest.Staff);
 
         config.NewConfig<ParentEntity, ParentResponse>()

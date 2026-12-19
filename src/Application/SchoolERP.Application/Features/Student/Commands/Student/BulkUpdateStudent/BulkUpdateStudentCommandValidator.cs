@@ -7,7 +7,9 @@ public class BulkUpdateStudentCommandValidator : AbstractValidator<BulkUpdateStu
     public BulkUpdateStudentCommandValidator()
     {
         RuleFor(x => x.Request.Ids).NotEmpty();
-        RuleFor(x => x.Request.Status).NotEmpty()
-            .Must(s => new[] { "registered", "enrolled", "active", "graduated", "dropped", "blocked", "transferred_out" }.Contains(s));
+        RuleFor(x => x.Request.Status).NotEmpty().MaximumLength(50);
+        RuleFor(x => x.Request.FamilyId).GreaterThan(0).When(x => x.Request.FamilyId.HasValue);
+        RuleFor(x => x.Request.BloodGroupId).GreaterThan(0).When(x => x.Request.BloodGroupId.HasValue);
+        RuleFor(x => x.Request.NationalityId).GreaterThan(0).When(x => x.Request.NationalityId.HasValue);
     }
 }

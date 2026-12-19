@@ -1,12 +1,9 @@
-using Mapster;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
-using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Student.DTOs;
 using SchoolERP.Domain.Shared.Results;
 using ParentEntity = SchoolERP.Domain.Student.Entities.Parent;
-using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
 
 namespace SchoolERP.Application.Features.Student.Queries.Parent.ExportParents;
 
@@ -14,33 +11,38 @@ public class ExportParentsQueryHandler : IRequestHandler<ExportParentsQuery, Res
 {
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
+    private readonly IExcelExportService _excelExportService;
 
-    public ExportParentsQueryHandler(IApplicationDbContext dbContext, ICurrentBranchService branchService)
+    public ExportParentsQueryHandler(
+        IApplicationDbContext dbContext,
+        ICurrentBranchService branchService,
+        IExcelExportService excelExportService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
+        _excelExportService = excelExportService;
     }
 
-    public async Task<Result<byte[]>> Handle(ExportParentsQuery query, CancellationToken cancellationToken)
+    public async Task<Result<byte[]>> Handle(ExportParentsQuery query, CancellationToken ct)
     {
-        var branchId = _branchService.GetBranchId() ?? Guid.Empty;
+        var branchId = _branchService.GetBranchId();
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Conflict("Please Choose a Branch");
 
-        var queryable = from p in _dbContext.Set<ParentEntity>()
-                        join s in _dbContext.Set<StudentEntity>() on p.StudentId equals s.Id
-                        where !p.IsDeleted && !s.IsDeleted && s.BranchId == branchId
-                        select p;
-
-        if (query.StudentId.HasValue)
-            queryable = queryable.Where(p => p.StudentId == query.StudentId.Value);
-
-        var items = await queryable
+        var items = await _dbContext.Set<ParentEntity>()
             .AsNoTracking()
-            .OrderBy(p => p.FirstName)
-            .ProjectToType<ParentLightResponse>()
-            .ToListAsync(cancellationToken);
+            .Where(p => p.BranchId == branchId.Value && !p.IsDeleted)
+            .OrderByDescending(p => p.CreatedAt)
+            .Select(p => new ParentLightResponse(
+                p.Id,
+                p.FamilyId,
+                p.ParentType,
+                (p.FirstName + " " + (p.LastName ?? "")).Trim(),
+                p.Mobile,
+                p.IsPrimary
+            ))
+            .ToListAsync(ct);
 
-        var csvBytes = items.ToCsv();
-
-        return Result.Success(csvBytes);
+        return Result.Success(_excelExportService.Export(items, "Parents"));
     }
 }

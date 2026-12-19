@@ -1,19 +1,21 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
+using SchoolERP.Application.Features.Student.Builders;
 using SchoolERP.Application.Features.Student.DTOs;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
 using AcademicYearEntity = SchoolERP.Domain.Academic.Entities.AcademicYear;
+using AdmissionEntity = SchoolERP.Domain.Student.Admission.Entities.Admission;
+using BranchEntity = SchoolERP.Domain.Tenants.Entities.Branch;
 using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
-using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
 using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
+using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
 
 namespace SchoolERP.Application.Features.Student.Commands.Registration.ConvertRegistrationToAdmission;
 
-public class ConvertRegistrationToAdmissionCommandHandler : IRequestHandler<ConvertRegistrationToAdmissionCommand, Result<RegistrationResponse>>
+public class ConvertRegistrationToAdmissionCommandHandler
+    : IRequestHandler<ConvertRegistrationToAdmissionCommand, Result<AdmissionResponse>>
 {
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
@@ -32,69 +34,90 @@ public class ConvertRegistrationToAdmissionCommandHandler : IRequestHandler<Conv
         _currentUserService = currentUserService;
     }
 
-    public async Task<Result<RegistrationResponse>> Handle(ConvertRegistrationToAdmissionCommand command, CancellationToken cancellationToken)
+    public async Task<Result<AdmissionResponse>> Handle(
+        ConvertRegistrationToAdmissionCommand command,
+        CancellationToken ct)
     {
-        var request = command.Request;
+        var req = command.Request;
         var branchId = _branchService.GetBranchId();
         var tenantId = _tenantService.GetTenantId();
 
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        var entityResult = await _dbContext.GetEntityAsync<RegistrationEntity>(
-            r => r.Id == request.Id && r.BranchId == branchId.Value && !r.IsDeleted,
-            "Registration", request.Id.ToString(), cancellationToken);
-        if (entityResult.IsFailure) return entityResult.Error;
+        var reg = await _dbContext.Set<RegistrationEntity>()
+            .Include(r => r.Student)
+                .ThenInclude(s => s.Family)
+                    .ThenInclude(f => f!.Parents)
+            .FirstOrDefaultAsync(r => r.Id == req.Id && r.BranchId == branchId.Value && !r.IsDeleted, ct);
 
-        var reg = entityResult.Value;
+        if (reg is null)
+            return Error.NotFound("Registration", req.Id.ToString());
+
+        if (reg.Status == "converted")
+            return Error.Conflict("This registration has already been converted to admission.");
 
         if (reg.Status != "approved")
-            return Error.Conflict($"Cannot convert registration in '{reg.Status}' status. Must be approved.");
+            return Error.Conflict($"Cannot convert registration in '{reg.Status}' status. Must be approved first.");
 
-        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(request.AcademicYearId, cancellationToken);
-        if (ayErr != null) return Error.NotFound("AcademicYear", request.AcademicYearId.ToString());
+        var dupErr = await _dbContext.EnsureUniqueAsync<AdmissionEntity>(
+            a => a.RegistrationId == reg.Id && !a.IsDeleted,
+            "An admission already exists for this registration.", ct);
+        if (dupErr != null) return dupErr;
 
-        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(request.ClassId, cancellationToken);
-        if (classErr != null) return Error.NotFound("Class", request.ClassId.ToString());
+        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(req.AcademicYearId, ct);
+        if (ayErr != null) return ayErr;
 
-        var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId, cancellationToken);
-        if (secErr != null) return Error.NotFound("Section", request.SectionId.ToString());
+        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(req.ClassId, ct);
+        if (classErr != null) return classErr;
 
-        var userId = _currentUserService.GetUserId() ?? 0;
-        var oldStatus = reg.Status;
+        var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(req.SectionId, ct);
+        if (secErr != null) return secErr;
+
+        var now = DateTime.UtcNow;
+        var admission = new AdmissionEntity
+        {
+            TenantId = tenantId,
+            BranchId = branchId.Value,
+            AcademicYearId = req.AcademicYearId,
+            RegistrationId = reg.Id,
+            EnquiryId = reg.EnquiryId,
+            StudentId = reg.StudentId,
+            Student = reg.Student,
+            ClassId = req.ClassId,
+            SectionId = req.SectionId,
+            AdmissionDate = DateOnly.FromDateTime(now),
+            AdmissionNumber = await GenerateAdmissionNumberAsync(branchId.Value, ct),
+            CreatedBy = _currentUserService.GetUserId(),
+            Status = "in_progress",
+            CreatedAt = now,
+            UpdatedAt = now
+        };
 
         reg.Status = "converted";
-        reg.UpdatedAt = DateTime.UtcNow;
+        reg.UpdatedAt = now;
 
-        // TODO: Create Admission + Student record — link reg.ConvertedToStudentId
+        _dbContext.Set<AdmissionEntity>().Add(admission);
+        await _dbContext.SaveChangesAsync(ct);
 
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Registration",
-        //    Action = "convert",
-        //    OldValues = System.Text.Json.JsonSerializer.Serialize(new { Status = oldStatus }),
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new
-        //    {
-        //        Status = "converted",
-        //        request.AcademicYearId,
-        //        request.ClassId,
-        //        request.SectionId
-        //    }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
-
-        var response = reg.Adapt<RegistrationResponse>();
-        return Result.Success(await FillComputedAsync(response, cancellationToken));
+        return Result.Success(await AdmissionResponseBuilder.BuildAsync(_dbContext, admission, reg.Student, ct));
     }
 
-    private async Task<RegistrationResponse> FillComputedAsync(RegistrationResponse r, CancellationToken ct)
+    private async Task<string> GenerateAdmissionNumberAsync(Guid branchId, CancellationToken ct)
     {
-        var className = await _dbContext.Set<ClassEntity>().AsNoTracking().Where(c => c.Id == r.ClassId).Select(c => c.Name).FirstOrDefaultAsync(ct);
-        string? sectionName = null;
-        if (r.SectionId.HasValue)
-            sectionName = await _dbContext.Set<SectionEntity>().AsNoTracking().Where(s => s.Id == r.SectionId.Value).Select(s => s.Name).FirstOrDefaultAsync(ct);
-        return r with { ClassName = className, SectionName = sectionName };
+        var branchCode = await _dbContext.Set<BranchEntity>()
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(b => b.Id == branchId)
+            .Select(b => b.Code)
+            .FirstOrDefaultAsync(ct) ?? "BR";
+
+        var year = DateTime.UtcNow.Year;
+        var count = await _dbContext.Set<AdmissionEntity>()
+            .IgnoreQueryFilters()
+            .Where(a => a.BranchId == branchId && a.CreatedAt.Year == year)
+            .CountAsync(ct);
+
+        return $"{branchCode}-ADM-{year}-{(count + 1):D4}";
     }
 }

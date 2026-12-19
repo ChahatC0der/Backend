@@ -4,18 +4,50 @@ namespace SchoolERP.Application.Features.Student.DTOs;
 
 // ==================== ADMISSION ====================
 
+/// <summary>
+/// Supports 3 paths:
+/// 1. From Registration: RegistrationId != null (Student/Family already exist)
+/// 2. From Enquiry (Direct): EnquiryId != null, RegistrationId == null (uses Mode A/B Family + creates Student)
+/// 3. Direct Walk-in: Both null (uses Mode A/B Family + creates Student)
+/// </summary>
 public record CreateAdmissionRequest(
     long AcademicYearId,
     long ClassId,
     long SectionId,
+    DateOnly AdmissionDate,
     long? RegistrationId = null,
     long? EnquiryId = null,
-    DateOnly? AdmissionDate = null,
-    string? AdmissionNumber = null,
     string? RollNumber = null,
     DateOnly? JoiningDate = null,
+    long? TransportRouteId = null,
+
+    // Required only for Direct Walk-in / Direct from Enquiry (when RegistrationId == null)
+    long? FamilyId = null,
+    bool ForceCreateNewFamily = false,
+    string? FirstName = null,
+    string? LastName = null,
+    DateOnly? DateOfBirth = null,
+    List<RegistrationParentInput>? Parents = null,
+    long? GenderId = null,
+    long? BloodGroupId = null,
+    long? NationalityId = null,
+    long? ReligionId = null,
+    long? MotherTongueId = null,
+    string? Birthplace = null,
+    string? AadharNumber = null,
+    string? PersonalEmail = null,
+    string? PersonalMobile = null,
+    string? AlternateMobile = null,
+    string? PresentAddress = null,
+    string? PermanentAddress = null,
+    bool IsPermanentSame = false,
     string? PreviousSchool = null,
-    long? TransportRouteId = null
+    string? PreviousBoard = null,
+    decimal? PreviousPercentage = null,
+    int? PreviousYearPassing = null,
+    string? TransferCertificateUrl = null,
+    string? MedicalConditions = null,
+    string? CustomFields = null
 );
 
 public record UpdateAdmissionRequest(
@@ -24,10 +56,8 @@ public record UpdateAdmissionRequest(
     long ClassId,
     long SectionId,
     DateOnly AdmissionDate,
-    string? AdmissionNumber,
     string? RollNumber,
     DateOnly? JoiningDate,
-    string? PreviousSchool,
     long? TransportRouteId
 );
 
@@ -37,59 +67,16 @@ public record PatchAdmissionRequest(
     long? ClassId = null,
     long? SectionId = null,
     DateOnly? AdmissionDate = null,
-    string? AdmissionNumber = null,
     string? RollNumber = null,
     DateOnly? JoiningDate = null,
-    string? PreviousSchool = null,
     long? TransportRouteId = null
 );
 
-public record AdmissionResponse(
+public record EnrollNowRequest(
     long Id,
-    Guid TenantId,
-    Guid BranchId,
-    long AcademicYearId,
-    string? AcademicYearName,
-    long? RegistrationId,
-    string? RegistrationNumber,
-    long? EnquiryId,
-    long? StudentId,
-    string? StudentName,
-    string? EnrollmentId,
-    long ClassId,
-    string? ClassName,
-    long SectionId,
-    string? SectionName,
-    DateOnly AdmissionDate,
-    string? AdmissionNumber,
-    string? RollNumber,
-    DateOnly? JoiningDate,
-    string? PreviousSchool,
-    bool FirstFeePaid,
-    decimal? FirstFeeAmount,
-    DateOnly? FirstFeePaymentDate,
-    string? FirstFeePaymentMode,
-    long? TransportRouteId,
-    DateTime? EnrolledAt,
-    long? EnrolledBy,
-    string? EnrolledByName,
-    string Status,
-    DateTime CreatedAt,
-    DateTime? UpdatedAt
+    string? RollNumber = null,
+    DateOnly? JoiningDate = null
 );
-
-public record AdmissionLightResponse(
-    long Id,
-    string? StudentName,
-    string? EnrollmentId,
-    string? RegistrationNumber,
-    long ClassId,
-    long SectionId,
-    string Status,
-    DateOnly AdmissionDate
-);
-
-// ==================== WORKFLOW REQUESTS ====================
 
 public record CollectAdmissionFeeRequest(
     long Id,
@@ -108,35 +95,52 @@ public record CancelAdmissionRequest(
     string Reason
 );
 
-// ==================== ENROLL NOW ====================
-
-public record EnrollNowRequest(
+public record AdmissionResponse(
     long Id,
-    string? RollNumber = null,
-    DateOnly? JoiningDate = null,
-    long? TransportRouteId = null,
-    // Additional fields for Student creation if not from Registration
-    string? StudentFirstName = null,
-    string? StudentLastName = null,
-    DateOnly? DateOfBirth = null,
-    string? Gender = null,
-    string? PersonalMobile = null,
-    string? PersonalEmail = null,
-    string? Address = null,
-    // Parent info
-    string ParentPrimaryMobile = "",
-    string? ParentPrimaryEmail = null,
-    string? FatherName = null,
-    string? FatherMobile = null,
-    string? MotherName = null,
-    string? MotherMobile = null,
-    string? GuardianName = null,
-    string? GuardianMobile = null,
-    // Family (optional link to existing)
-    long? FamilyId = null
+    Guid TenantId,
+    Guid BranchId,
+    long AcademicYearId,
+    long? RegistrationId,
+    long? EnquiryId,
+    long StudentId,
+    long? FamilyId,
+    string? EnrollmentId,
+    string StudentFirstName,
+    string? StudentLastName,
+    DateOnly DateOfBirth,
+    long ClassId,
+    string? ClassName,
+    long SectionId,
+    string? SectionName,
+    DateOnly AdmissionDate,
+    string? AdmissionNumber,
+    string? RollNumber,
+    DateOnly? JoiningDate,
+    bool FirstFeePaid,
+    decimal? FirstFeeAmount,
+    DateOnly? FirstFeePaymentDate,
+    string? FirstFeePaymentMode,
+    long? TransportRouteId,
+    DateTime? EnrolledAt,
+    long? EnrolledBy,
+    long? CreatedBy,
+    string Status,
+    List<RegistrationParentResponse> Parents,
+    DateTime CreatedAt,
+    DateTime? UpdatedAt
 );
 
-// ==================== QUERY REQUESTS ====================
+public record AdmissionLightResponse(
+    long Id,
+    long StudentId,
+    string? AdmissionNumber,
+    string StudentFullName,
+    string? ParentPrimaryMobile,
+    long ClassId,
+    long SectionId,
+    string Status,
+    DateOnly AdmissionDate
+);
 
 public record GetAdmissionsRequest : PagedRequest
 {
@@ -144,6 +148,6 @@ public record GetAdmissionsRequest : PagedRequest
     public long? ClassId { get; init; }
     public long? SectionId { get; init; }
     public long? AcademicYearId { get; init; }
-    public DateTime? FromDate { get; init; }
-    public DateTime? ToDate { get; init; }
+    public DateOnly? FromDate { get; init; }
+    public DateOnly? ToDate { get; init; }
 }

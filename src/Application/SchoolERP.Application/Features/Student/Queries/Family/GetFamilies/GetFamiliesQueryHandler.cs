@@ -1,4 +1,5 @@
-﻿using Mapster;
+﻿// GetFamiliesQueryHandler.cs
+using Mapster;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.DTOs;
@@ -20,47 +21,38 @@ public class GetFamiliesQueryHandler : IRequestHandler<GetFamiliesQuery, Result<
         _branchService = branchService;
     }
 
-    public async Task<Result<PagedResponse<FamilyResponse>>> Handle(GetFamiliesQuery query, CancellationToken cancellationToken)
+    public async Task<Result<PagedResponse<FamilyResponse>>> Handle(GetFamiliesQuery query, CancellationToken ct)
     {
+        var req = query.Request;
         var branchId = _branchService.GetBranchId();
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
-
-        var request = query.Request;
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
         var q = _dbContext.Set<FamilyEntity>()
             .AsNoTracking()
+            .Include(f => f.Parents)
             .Include(f => f.Students)
-            .Where(f => f.BranchId == branchId && !f.IsDeleted);
+            .Where(f => f.BranchId == branchId.Value && !f.IsDeleted);
 
-        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
-        {
-            var s = request.SearchTerm.ToLower();
-            q = q.Where(f =>
-                (f.HeadName != null && f.HeadName.ToLower().Contains(s)) ||
-                (f.HeadMobile != null && f.HeadMobile.Contains(s)));
-        }
+        if (req.HasPortalAccount.HasValue)
+            q = req.HasPortalAccount.Value
+                ? q.Where(f => f.FamilyUserId != null)
+                : q.Where(f => f.FamilyUserId == null);
 
-        if (!string.IsNullOrWhiteSpace(request.HeadMobile))
-            q = q.Where(f => f.HeadMobile == request.HeadMobile);
+        var totalCount = await q.CountAsync(ct);
 
-        q = request.SortBy?.ToLower() switch
-        {
-            "headname" => request.SortOrder?.ToLower() == "desc" ? q.OrderByDescending(f => f.HeadName) : q.OrderBy(f => f.HeadName),
-            "studentcount" => request.SortOrder?.ToLower() == "desc" ? q.OrderByDescending(f => f.Students.Count) : q.OrderBy(f => f.Students.Count),
-            _ => q.OrderByDescending(f => f.CreatedAt)
-        };
-
-        var totalCount = await q.CountAsync(cancellationToken);
-        var items = await q.Skip((request.Page - 1) * request.Size).Take(request.Size).ToListAsync(cancellationToken);
-
-        var data = items.Select(f => f.Adapt<FamilyResponse>()).ToList();
+        var items = await q
+            .OrderByDescending(f => f.CreatedAt)
+            .Skip((req.Page - 1) * req.Size)
+            .Take(req.Size)
+            .ToListAsync(ct);
 
         return Result.Success(new PagedResponse<FamilyResponse>
         {
-            Data = data,
-            TotalCount = totalCount,
-            Page = request.Page,
-            Size = request.Size
+            Data = items.Adapt<List<FamilyResponse>>(),
+            Page = req.Page,
+            Size = req.Size,
+            TotalCount = totalCount
         });
     }
 }

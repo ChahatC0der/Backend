@@ -1,4 +1,5 @@
-﻿using FluentValidation;
+﻿// CreateFamilyCommandValidator.cs
+using FluentValidation;
 
 namespace SchoolERP.Application.Features.Student.Commands.Family.CreateFamily;
 
@@ -6,8 +7,6 @@ public class CreateFamilyCommandValidator : AbstractValidator<CreateFamilyComman
 {
     public CreateFamilyCommandValidator()
     {
-        RuleFor(x => x.Request.HeadName).MaximumLength(255).When(x => !string.IsNullOrEmpty(x.Request.HeadName));
-        RuleFor(x => x.Request.HeadMobile).MaximumLength(20).When(x => !string.IsNullOrEmpty(x.Request.HeadMobile));
-        RuleFor(x => x.Request.HeadEmail).EmailAddress().When(x => !string.IsNullOrEmpty(x.Request.HeadEmail));
+        RuleFor(x => x.Request.FamilyUserId).GreaterThan(0).When(x => x.Request.FamilyUserId.HasValue);
     }
 }

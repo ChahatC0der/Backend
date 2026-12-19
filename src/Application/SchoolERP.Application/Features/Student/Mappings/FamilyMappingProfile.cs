@@ -16,7 +16,8 @@ public class FamilyMappingProfile : IRegister
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Students);
+            .Ignore(dest => dest.Students)
+            .Ignore(dest => dest.Parents);
 
         config.NewConfig<UpdateFamilyRequest, FamilyEntity>()
             .Ignore(dest => dest.Id)
@@ -26,7 +27,8 @@ public class FamilyMappingProfile : IRegister
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Students);
+            .Ignore(dest => dest.Students)
+            .Ignore(dest => dest.Parents);
 
         config.NewConfig<PatchFamilyRequest, FamilyEntity>()
             .Ignore(dest => dest.Id)
@@ -36,12 +38,34 @@ public class FamilyMappingProfile : IRegister
             .Ignore(dest => dest.UpdatedAt)
             .Ignore(dest => dest.IsDeleted)
             .Ignore(dest => dest.DeletedAt)
-            .Ignore(dest => dest.Students);
+            .Ignore(dest => dest.Students)
+            .Ignore(dest => dest.Parents);
 
         config.NewConfig<FamilyEntity, FamilyResponse>()
-            .Map(dest => dest.StudentCount, src => src.Students.Count);
+            .Map(dest => dest.PrimaryParentName,
+                src => src.Parents
+                    .Where(p => p.IsPrimary)
+                    .Select(p => (p.FirstName + " " + (p.LastName ?? "")).Trim())
+                    .FirstOrDefault())
+            .Map(dest => dest.PrimaryParentMobile,
+                src => src.Parents
+                    .Where(p => p.IsPrimary)
+                    .Select(p => p.Mobile)
+                    .FirstOrDefault())
+            .Map(dest => dest.StudentCount, src => src.Students.Count(s => !s.IsDeleted))
+            .Map(dest => dest.ParentCount, src => src.Parents.Count);
 
         config.NewConfig<FamilyEntity, FamilyLightResponse>()
-            .Map(dest => dest.StudentCount, src => src.Students.Count);
+            .Map(dest => dest.PrimaryParentName,
+                src => src.Parents
+                    .Where(p => p.IsPrimary)
+                    .Select(p => (p.FirstName + " " + (p.LastName ?? "")).Trim())
+                    .FirstOrDefault())
+            .Map(dest => dest.PrimaryParentMobile,
+                src => src.Parents
+                    .Where(p => p.IsPrimary)
+                    .Select(p => p.Mobile)
+                    .FirstOrDefault())
+            .Map(dest => dest.StudentCount, src => src.Students.Count(s => !s.IsDeleted));
     }
 }

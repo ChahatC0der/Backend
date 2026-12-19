@@ -1,8 +1,8 @@
 ﻿using Mapster;
 using MediatR;
+using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Student.DTOs;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
 using FamilyEntity = SchoolERP.Domain.Student.Entities.Family;
 
@@ -13,43 +13,46 @@ public class CreateFamilyCommandHandler : IRequestHandler<CreateFamilyCommand, R
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
     private readonly ICurrentTenantService _tenantService;
-    private readonly ICurrentUserService _currentUserService;
 
     public CreateFamilyCommandHandler(
         IApplicationDbContext dbContext,
         ICurrentBranchService branchService,
-        ICurrentTenantService tenantService,
-        ICurrentUserService currentUserService)
+        ICurrentTenantService tenantService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
         _tenantService = tenantService;
-        _currentUserService = currentUserService;
     }
 
-    public async Task<Result<FamilyResponse>> Handle(CreateFamilyCommand command, CancellationToken cancellationToken)
+    public async Task<Result<FamilyResponse>> Handle(CreateFamilyCommand command, CancellationToken ct)
     {
-        var request = command.Request;
+        var req = command.Request;
         var branchId = _branchService.GetBranchId();
         var tenantId = _tenantService.GetTenantId();
 
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
-        var family = request.Adapt<FamilyEntity>();
-        family.TenantId = tenantId;
+        if (req.FamilyUserId.HasValue)
+        {
+            var dupErr = await _dbContext.EnsureUniqueAsync<FamilyEntity>(
+                f => f.FamilyUserId == req.FamilyUserId.Value && !f.IsDeleted,
+                "This user account is already linked to another family.", ct);
+            if (dupErr != null) return dupErr;
+        }
+
+        var now = DateTime.UtcNow;
+        var family = new FamilyEntity
+        {
+            TenantId = tenantId,
+            BranchId = branchId.Value,
+            FamilyUserId = req.FamilyUserId,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
 
         _dbContext.Set<FamilyEntity>().Add(family);
-
-        var userId = _currentUserService.GetUserId() ?? 0;
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Family",
-        //    Action = "create",
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new { family.HeadName, family.HeadMobile }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
+        await _dbContext.SaveChangesAsync(ct);
 
         return Result.Success(family.Adapt<FamilyResponse>());
     }

@@ -1,4 +1,5 @@
-﻿using Mapster;
+﻿// GetFamiliesLightQueryHandler.cs
+using Mapster;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Interfaces;
@@ -19,19 +20,20 @@ public class GetFamiliesLightQueryHandler : IRequestHandler<GetFamiliesLightQuer
         _branchService = branchService;
     }
 
-    public async Task<Result<List<FamilyLightResponse>>> Handle(GetFamiliesLightQuery query, CancellationToken cancellationToken)
+    public async Task<Result<List<FamilyLightResponse>>> Handle(GetFamiliesLightQuery query, CancellationToken ct)
     {
         var branchId = _branchService.GetBranchId();
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
-        var items = await _dbContext.Set<FamilyEntity>()
+        var list = await _dbContext.Set<FamilyEntity>()
             .AsNoTracking()
+            .Include(f => f.Parents)
             .Include(f => f.Students)
-            .Where(f => f.BranchId == branchId && !f.IsDeleted)
-            .OrderBy(f => f.HeadName)
-            .ProjectToType<FamilyLightResponse>()
-            .ToListAsync(cancellationToken);
+            .Where(f => f.BranchId == branchId.Value && !f.IsDeleted)
+            .OrderByDescending(f => f.CreatedAt)
+            .ToListAsync(ct);
 
-        return Result.Success(items);
+        return Result.Success(list.Adapt<List<FamilyLightResponse>>());
     }
 }

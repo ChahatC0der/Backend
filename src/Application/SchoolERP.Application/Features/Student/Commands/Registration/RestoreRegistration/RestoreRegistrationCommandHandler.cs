@@ -1,7 +1,6 @@
 ﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Interfaces;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
 using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
 
@@ -11,54 +10,38 @@ public class RestoreRegistrationCommandHandler : IRequestHandler<RestoreRegistra
 {
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
-    private readonly ICurrentTenantService _tenantService;
-    private readonly ICurrentUserService _currentUserService;
 
-    public RestoreRegistrationCommandHandler(
-        IApplicationDbContext dbContext,
-        ICurrentBranchService branchService,
-        ICurrentTenantService tenantService,
-        ICurrentUserService currentUserService)
+    public RestoreRegistrationCommandHandler(IApplicationDbContext dbContext, ICurrentBranchService branchService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
-        _tenantService = tenantService;
-        _currentUserService = currentUserService;
     }
 
-    public async Task<Result<bool>> Handle(RestoreRegistrationCommand command, CancellationToken cancellationToken)
+    public async Task<Result<bool>> Handle(RestoreRegistrationCommand command, CancellationToken ct)
     {
         var branchId = _branchService.GetBranchId();
-        var tenantId = _tenantService.GetTenantId();
-
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        var registration = await _dbContext.Set<RegistrationEntity>()
+        var reg = await _dbContext.Set<RegistrationEntity>()
             .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(r => r.Id == command.Id && r.BranchId == branchId.Value && r.IsDeleted, cancellationToken);
+            .Include(r => r.Student)
+            .FirstOrDefaultAsync(r => r.Id == command.Id && r.BranchId == branchId.Value && r.IsDeleted, ct);
 
-        if (registration == null)
+        if (reg is null)
             return Error.NotFound("Registration", command.Id.ToString());
 
-        registration.IsDeleted = false;
-        registration.DeletedAt = null;
-        registration.UpdatedAt = DateTime.UtcNow;
+        var now = DateTime.UtcNow;
+        reg.IsDeleted = false;
+        reg.DeletedAt = null;
+        reg.UpdatedAt = now;
 
-        var userId = _currentUserService.GetUserId() ?? 0;
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Registration",
-        //    Action = "restore",
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new
-        //    {
-        //        registration.Id,
-        //        registration.RegistrationNumber
-        //    }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
+        if (reg.Student is not null && reg.Student.IsDeleted)
+        {
+            reg.Student.IsDeleted = false;
+            reg.Student.DeletedAt = null;
+            reg.Student.UpdatedAt = now;
+        }
 
         return Result.Success(true);
     }

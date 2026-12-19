@@ -19,19 +19,21 @@ public class GetRegistrationsLightQueryHandler : IRequestHandler<GetRegistration
         _branchService = branchService;
     }
 
-    public async Task<Result<List<RegistrationLightResponse>>> Handle(GetRegistrationsLightQuery query, CancellationToken cancellationToken)
+    public async Task<Result<List<RegistrationLightResponse>>> Handle(GetRegistrationsLightQuery query, CancellationToken ct)
     {
         var branchId = _branchService.GetBranchId();
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        var items = await _dbContext.Set<RegistrationEntity>()
+        var list = await _dbContext.Set<RegistrationEntity>()
             .AsNoTracking()
+            .Include(r => r.Student)
+                .ThenInclude(s => s.Family)
+                    .ThenInclude(f => f!.Parents)
             .Where(r => r.BranchId == branchId.Value && !r.IsDeleted)
             .OrderByDescending(r => r.CreatedAt)
-            .ProjectToType<RegistrationLightResponse>()
-            .ToListAsync(cancellationToken);
+            .ToListAsync(ct);
 
-        return Result.Success(items);
+        return Result.Success(list.Adapt<List<RegistrationLightResponse>>());
     }
 }

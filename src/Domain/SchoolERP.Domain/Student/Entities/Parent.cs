@@ -6,8 +6,8 @@ namespace SchoolERP.Domain.Student.Entities;
 public class Parent : BranchEntity, IMustHaveTenant
 {
     public Guid TenantId { get; set; }
-    public long StudentId { get; set; }
-    public long? StaffId { get; set; }                       // 🔥 NEW: link to Staff if parent is employee
+    public long FamilyId { get; set; }
+    public long? StaffId { get; set; }
 
     public string ParentType { get; set; } = string.Empty;
     public string FirstName { get; set; } = string.Empty;
@@ -16,9 +16,8 @@ public class Parent : BranchEntity, IMustHaveTenant
     public string? Mobile { get; set; }
     public string? Occupation { get; set; }
     public bool IsPrimary { get; set; }
-    public long? UserId { get; set; }
 
     // Navigation
-    public Student Student { get; set; } = null!;
-    public StaffEntity? Staff { get; set; }                  // 🔥 NEW
+    public Family Family { get; set; } = null!;
+    public StaffEntity? Staff { get; set; }
 }

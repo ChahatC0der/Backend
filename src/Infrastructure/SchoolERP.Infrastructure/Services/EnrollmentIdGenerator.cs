@@ -17,7 +17,7 @@ public class EnrollmentIdGenerator : IEnrollmentIdGenerator
     {
         _dbContext = dbContext;
     }
-
+    
     public Task<string> GenerateAsync(Guid branchId, CancellationToken cancellationToken = default)
         => GenerateAsync(branchId, DefaultFormat, cancellationToken);
 

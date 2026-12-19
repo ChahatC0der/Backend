@@ -5,67 +5,18 @@ namespace SchoolERP.Application.Features.Student.DTOs;
 // ==================== FAMILY ====================
 
 public record CreateFamilyRequest(
-    string? HeadName = null,
-    string? HeadMobile = null,
-    string? HeadEmail = null
+    long? FamilyUserId = null
 );
 
 public record UpdateFamilyRequest(
     long Id,
-    string? HeadName,
-    string? HeadMobile,
-    string? HeadEmail
+    long? FamilyUserId
 );
 
 public record PatchFamilyRequest(
     long Id,
-    string? HeadName = null,
-    string? HeadMobile = null,
-    string? HeadEmail = null
+    long? FamilyUserId = null
 );
-
-public record FamilyResponse(
-    long Id,
-    Guid TenantId,
-    Guid BranchId,
-    string? HeadName,
-    string? HeadMobile,
-    string? HeadEmail,
-    int StudentCount,
-    DateTime CreatedAt,
-    DateTime? UpdatedAt
-);
-
-public record FamilyDetailedResponse(
-    long Id,
-    Guid TenantId,
-    Guid BranchId,
-    string? HeadName,
-    string? HeadMobile,
-    string? HeadEmail,
-    int StudentCount,
-    List<FamilyStudentLightResponse> Students,
-    DateTime CreatedAt,
-    DateTime? UpdatedAt
-);
-
-public record FamilyStudentLightResponse(
-    long Id,
-    string EnrollmentId,
-    string FullName,
-    string? ClassName,
-    string? SectionName,
-    string Status
-);
-
-public record FamilyLightResponse(
-    long Id,
-    string? HeadName,
-    string? HeadMobile,
-    int StudentCount
-);
-
-// ==================== WORKFLOW REQUESTS ====================
 
 public record LinkStudentToFamilyRequest(
     long FamilyId,
@@ -77,9 +28,65 @@ public record UnlinkStudentFromFamilyRequest(
     long StudentId
 );
 
-// ==================== QUERY REQUESTS ====================
+public record FamilyResponse(
+    long Id,
+    Guid TenantId,
+    Guid BranchId,
+    long? FamilyUserId,
+    string? PrimaryParentName,
+    string? PrimaryParentMobile,
+    int StudentCount,
+    int ParentCount,
+    DateTime CreatedAt,
+    DateTime? UpdatedAt
+);
+
+public record FamilyLightResponse(
+    long Id,
+    long? FamilyUserId,
+    string? PrimaryParentName,
+    string? PrimaryParentMobile,
+    int StudentCount
+);
 
 public record GetFamiliesRequest : PagedRequest
 {
-    public string? HeadMobile { get; init; }
+    public bool? HasPortalAccount { get; init; }
 }
+
+// ==================== FAMILY LOOKUP ====================
+
+public record FamilyLookupParentDto(
+    long Id,
+    string ParentType,
+    string FullName,
+    string? Mobile,
+    string? Email,
+    bool IsPrimary
+);
+public record FamilyDetailedResponse(
+    long Id,
+    Guid TenantId,
+    Guid BranchId,
+    long? FamilyUserId,
+    string? PrimaryParentName,
+    string? PrimaryParentMobile,
+    List<ParentResponse> Parents,
+    List<StudentLightResponse> Students,
+    DateTime CreatedAt,
+    DateTime? UpdatedAt
+);
+
+public record FamilyLookupStudentDto(
+    long Id,
+    string FullName,
+    string? EnrollmentId,
+    string Status
+);
+
+public record FamilyLookupResponse(
+    long FamilyId,
+    long? FamilyUserId,
+    List<FamilyLookupParentDto> Parents,
+    List<FamilyLookupStudentDto> Students
+);

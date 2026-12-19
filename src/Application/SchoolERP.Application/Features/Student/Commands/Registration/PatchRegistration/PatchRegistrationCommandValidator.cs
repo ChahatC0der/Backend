@@ -7,7 +7,6 @@ public class PatchRegistrationCommandValidator : AbstractValidator<PatchRegistra
     public PatchRegistrationCommandValidator()
     {
         RuleFor(x => x.Request.Id).GreaterThan(0);
-        RuleFor(x => x.Request.StudentFirstName).MaximumLength(255).When(x => !string.IsNullOrEmpty(x.Request.StudentFirstName));
-        RuleFor(x => x.Request.ParentPrimaryMobile).MaximumLength(20).When(x => !string.IsNullOrEmpty(x.Request.ParentPrimaryMobile));
+        RuleFor(x => x.Request.FirstName).MaximumLength(255).When(x => !string.IsNullOrEmpty(x.Request.FirstName));
     }
 }

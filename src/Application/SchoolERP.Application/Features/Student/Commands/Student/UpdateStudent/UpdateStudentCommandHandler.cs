@@ -38,24 +38,37 @@ public class UpdateStudentCommandHandler : IRequestHandler<UpdateStudentCommand,
             if (userExists != null) return Error.NotFound("User", request.UserId.Value.ToString());
         }
 
-        student.FirstName = request.FirstName;
-        student.LastName = request.LastName;
-        student.DateOfBirth = request.DateOfBirth;
-        student.AdmissionDate = request.AdmissionDate;
-        student.Gender = request.Gender;
-        student.BloodGroup = request.BloodGroup;
-        student.Nationality = request.Nationality;
-        student.Religion = request.Religion;
-        student.MotherTongue = request.MotherTongue;
-        student.PersonalEmail = request.PersonalEmail;
-        student.PersonalMobile = request.PersonalMobile;
-        student.AlternateMobile = request.AlternateMobile;
-        student.Address = request.Address;
-        student.RollNumber = request.RollNumber;
-        student.Status = request.Status;
-        student.PhotoUrl = request.PhotoUrl;
-        student.CustomFields = request.CustomFields;
+        // UpdateStudentCommandHandler.cs (field assignments)
         student.UserId = request.UserId;
+        student.ParentUserId = request.ParentUserId;
+        student.FamilyId = request.FamilyId;
+        student.FirstName = request.FirstName.Trim();
+        student.LastName = string.IsNullOrWhiteSpace(request.LastName) ? null : request.LastName.Trim();
+        student.DateOfBirth = request.DateOfBirth;
+        student.GenderId = request.GenderId;
+        student.BloodGroupId = request.BloodGroupId;
+        student.NationalityId = request.NationalityId;
+        student.ReligionId = request.ReligionId;
+        student.MotherTongueId = request.MotherTongueId;
+        student.Birthplace = request.Birthplace?.Trim();
+        student.AadharNumber = request.AadharNumber?.Trim();
+        student.MedicalConditions = request.MedicalConditions?.Trim();
+        student.PersonalEmail = request.PersonalEmail?.Trim();
+        student.PersonalMobile = request.PersonalMobile?.Trim();
+        student.AlternateMobile = request.AlternateMobile?.Trim();
+        student.PresentAddress = request.PresentAddress?.Trim();
+        student.IsPermanentSame = request.IsPermanentSame;
+        student.PermanentAddress = request.IsPermanentSame ? request.PresentAddress?.Trim() : request.PermanentAddress?.Trim();
+        student.PreviousSchool = request.PreviousSchool?.Trim();
+        student.PreviousBoard = request.PreviousBoard?.Trim();
+        student.PreviousPercentage = request.PreviousPercentage;
+        student.PreviousYearPassing = request.PreviousYearPassing;
+        student.TransferCertificateUrl = request.TransferCertificateUrl?.Trim();
+        student.AdmissionDate = request.AdmissionDate;
+        student.RollNumber = request.RollNumber?.Trim();
+        student.Status = request.Status;
+        student.PhotoUrl = request.PhotoUrl?.Trim();
+        student.CustomFields = request.CustomFields;
         student.UpdatedAt = DateTime.UtcNow;
 
         return Result.Success(student.Adapt<StudentResponse>());

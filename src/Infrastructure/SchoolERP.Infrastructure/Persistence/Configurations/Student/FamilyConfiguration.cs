@@ -14,11 +14,12 @@ public class FamilyConfiguration : BaseBranchOnlyEntityConfiguration<Family>
         builder.ToTable("Families");
 
         builder.Property(x => x.TenantId).IsRequired();
-        builder.Property(x => x.HeadName).HasMaxLength(255);
-        builder.Property(x => x.HeadMobile).HasMaxLength(20);
-        builder.Property(x => x.HeadEmail).HasMaxLength(255);
+        builder.Property(x => x.FamilyUserId).IsRequired(false);
 
         builder.HasIndex(x => new { x.TenantId, x.BranchId });
-        builder.HasIndex(x => x.HeadMobile);
+        builder.HasIndex(x => x.FamilyUserId)
+            .HasDatabaseName("UQ_Families_FamilyUserId")
+            .IsUnique()
+            .HasFilter("[FamilyUserId] IS NOT NULL AND [IsDeleted] = 0");
     }
 }

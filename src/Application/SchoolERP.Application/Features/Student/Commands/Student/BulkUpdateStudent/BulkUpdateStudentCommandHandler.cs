@@ -1,42 +1,60 @@
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Domain.Shared.Results;
+using FamilyEntity = SchoolERP.Domain.Student.Entities.Family;
 using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
 
 namespace SchoolERP.Application.Features.Student.Commands.Student.BulkUpdateStudent;
 
-public class BulkUpdateStudentCommandHandler : IRequestHandler<BulkUpdateStudentCommand, Result<bool>>
+public class BulkUpdateStudentCommandHandler : IRequestHandler<BulkUpdateStudentCommand, Result<int>>
 {
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
 
-    public BulkUpdateStudentCommandHandler(IApplicationDbContext dbContext, ICurrentBranchService branchService)
+    public BulkUpdateStudentCommandHandler(
+        IApplicationDbContext dbContext,
+        ICurrentBranchService branchService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
     }
 
-    public async Task<Result<bool>> Handle(BulkUpdateStudentCommand command, CancellationToken cancellationToken)
+    public async Task<Result<int>> Handle(BulkUpdateStudentCommand command, CancellationToken ct)
     {
-        var request = command.Request;
-        var branchId = _branchService.GetBranchId() ?? Guid.Empty;
+        var req = command.Request;
+        var branchId = _branchService.GetBranchId();
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
-        var entities = await _dbContext.Set<StudentEntity>()
-            .Where(s => s.BranchId == branchId && request.Ids.Contains(s.Id) && !s.IsDeleted)
-            .ToListAsync(cancellationToken);
+        if (req.Ids is null || req.Ids.Count == 0)
+            return Error.Validation("At least one student ID is required.");
 
-        if (entities.Count != request.Ids.Count)
-            return Error.NotFound("Student", string.Join(",", request.Ids));
-
-        foreach (var s in entities)
+        if (req.FamilyId.HasValue)
         {
-            s.Status = request.Status;
-            if (request.BloodGroup != null) s.BloodGroup = request.BloodGroup;
-            if (request.Nationality != null) s.Nationality = request.Nationality;
-            s.UpdatedAt = DateTime.UtcNow;
+            var famErr = await _dbContext.EnsureEntityExistsAsync<FamilyEntity>(req.FamilyId.Value, ct);
+            if (famErr != null) return famErr;
         }
 
-        return Result.Success(true);
+        var students = await _dbContext.Set<StudentEntity>()
+            .Where(s => req.Ids.Contains(s.Id) && s.BranchId == branchId.Value && !s.IsDeleted)
+            .ToListAsync(ct);
+
+        if (students.Count == 0)
+            return Error.NotFound("Student", string.Join(",", req.Ids));
+
+        var now = DateTime.UtcNow;
+        foreach (var student in students)
+        {
+            student.Status = req.Status.Trim();
+            student.FamilyId = req.FamilyId;
+            student.BloodGroupId = req.BloodGroupId;
+            student.NationalityId = req.NationalityId;
+            student.UpdatedAt = now;
+        }
+
+        await _dbContext.SaveChangesAsync(ct);
+        return Result.Success(students.Count);
     }
 }

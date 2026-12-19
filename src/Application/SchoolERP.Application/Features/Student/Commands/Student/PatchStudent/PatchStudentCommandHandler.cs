@@ -39,25 +39,36 @@ public class PatchStudentCommandHandler : IRequestHandler<PatchStudentCommand, R
             student.UserId = request.UserId;
         }
 
+        // PatchStudentCommandHandler.cs (field assignments)
+        if (request.ParentUserId.HasValue) student.ParentUserId = request.ParentUserId.Value;
+        if (request.FamilyId.HasValue) student.FamilyId = request.FamilyId.Value;
         request.FirstName.PatchIfProvided(v => student.FirstName = v);
         request.LastName.PatchIfProvided(v => student.LastName = v);
-        request.Gender.PatchIfProvided(v => student.Gender = v);
-        request.BloodGroup.PatchIfProvided(v => student.BloodGroup = v);
-        request.Nationality.PatchIfProvided(v => student.Nationality = v);
-        request.Religion.PatchIfProvided(v => student.Religion = v);
-        request.MotherTongue.PatchIfProvided(v => student.MotherTongue = v);
+        if (request.DateOfBirth.HasValue) student.DateOfBirth = request.DateOfBirth.Value;
+        if (request.GenderId.HasValue) student.GenderId = request.GenderId.Value;
+        if (request.BloodGroupId.HasValue) student.BloodGroupId = request.BloodGroupId.Value;
+        if (request.NationalityId.HasValue) student.NationalityId = request.NationalityId.Value;
+        if (request.ReligionId.HasValue) student.ReligionId = request.ReligionId.Value;
+        if (request.MotherTongueId.HasValue) student.MotherTongueId = request.MotherTongueId.Value;
+        request.Birthplace.PatchIfProvided(v => student.Birthplace = v);
+        request.AadharNumber.PatchIfProvided(v => student.AadharNumber = v);
+        request.MedicalConditions.PatchIfProvided(v => student.MedicalConditions = v);
         request.PersonalEmail.PatchIfProvided(v => student.PersonalEmail = v);
         request.PersonalMobile.PatchIfProvided(v => student.PersonalMobile = v);
         request.AlternateMobile.PatchIfProvided(v => student.AlternateMobile = v);
-        request.Address.PatchIfProvided(v => student.Address = v);
+        request.PresentAddress.PatchIfProvided(v => student.PresentAddress = v);
+        request.PermanentAddress.PatchIfProvided(v => student.PermanentAddress = v);
+        if (request.IsPermanentSame.HasValue) student.IsPermanentSame = request.IsPermanentSame.Value;
+        request.PreviousSchool.PatchIfProvided(v => student.PreviousSchool = v);
+        request.PreviousBoard.PatchIfProvided(v => student.PreviousBoard = v);
+        if (request.PreviousPercentage.HasValue) student.PreviousPercentage = request.PreviousPercentage.Value;
+        if (request.PreviousYearPassing.HasValue) student.PreviousYearPassing = request.PreviousYearPassing.Value;
+        request.TransferCertificateUrl.PatchIfProvided(v => student.TransferCertificateUrl = v);
+        if (request.AdmissionDate.HasValue) student.AdmissionDate = request.AdmissionDate.Value;
         request.RollNumber.PatchIfProvided(v => student.RollNumber = v);
+        request.Status.PatchIfProvided(v => student.Status = v);
         request.PhotoUrl.PatchIfProvided(v => student.PhotoUrl = v);
         request.CustomFields.PatchIfProvided(v => student.CustomFields = v);
-        request.Status.PatchIfProvided(v => student.Status = v);
-
-        if (request.DateOfBirth.HasValue) student.DateOfBirth = request.DateOfBirth.Value;
-        if (request.AdmissionDate.HasValue) student.AdmissionDate = request.AdmissionDate.Value;
-
         student.UpdatedAt = DateTime.UtcNow;
 
         return Result.Success(student.Adapt<StudentResponse>());

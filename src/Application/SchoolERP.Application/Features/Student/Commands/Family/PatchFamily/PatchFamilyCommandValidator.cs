@@ -1,4 +1,5 @@
-﻿using FluentValidation;
+﻿// PatchFamilyCommandValidator.cs
+using FluentValidation;
 
 namespace SchoolERP.Application.Features.Student.Commands.Family.PatchFamily;
 
@@ -7,6 +8,6 @@ public class PatchFamilyCommandValidator : AbstractValidator<PatchFamilyCommand>
     public PatchFamilyCommandValidator()
     {
         RuleFor(x => x.Request.Id).GreaterThan(0);
-        RuleFor(x => x.Request.HeadEmail).EmailAddress().When(x => !string.IsNullOrEmpty(x.Request.HeadEmail));
+        RuleFor(x => x.Request.FamilyUserId).GreaterThan(0).When(x => x.Request.FamilyUserId.HasValue);
     }
 }

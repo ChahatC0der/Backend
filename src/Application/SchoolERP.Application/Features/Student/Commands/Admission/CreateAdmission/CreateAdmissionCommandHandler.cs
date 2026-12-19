@@ -1,17 +1,17 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
+using SchoolERP.Application.Features.Student.Builders;
 using SchoolERP.Application.Features.Student.DTOs;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
 using AcademicYearEntity = SchoolERP.Domain.Academic.Entities.AcademicYear;
-using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
-using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
-using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
-using EnquiryEntity = SchoolERP.Domain.Student.Enquiry.Entities.Enquiry;
 using AdmissionEntity = SchoolERP.Domain.Student.Admission.Entities.Admission;
+using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
+using EnquiryEntity = SchoolERP.Domain.Student.Enquiry.Entities.Enquiry;
+using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
+using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
+using StudentEntity = SchoolERP.Domain.Student.Entities.Student;
 
 namespace SchoolERP.Application.Features.Student.Commands.Admission.CreateAdmission;
 
@@ -34,96 +34,139 @@ public class CreateAdmissionCommandHandler : IRequestHandler<CreateAdmissionComm
         _currentUserService = currentUserService;
     }
 
-    public async Task<Result<AdmissionResponse>> Handle(CreateAdmissionCommand command, CancellationToken cancellationToken)
+    public async Task<Result<AdmissionResponse>> Handle(CreateAdmissionCommand command, CancellationToken ct)
     {
-        var request = command.Request;
+        var req = command.Request;
         var branchId = _branchService.GetBranchId();
         var tenantId = _tenantService.GetTenantId();
 
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Validation("Please select a branch to continue.");
 
-        // Validate academic year, class, section
-        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(request.AcademicYearId, cancellationToken);
-        if (ayErr != null) return Error.NotFound("AcademicYear", request.AcademicYearId.ToString());
+        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(req.AcademicYearId, ct);
+        if (ayErr != null) return ayErr;
 
-        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(request.ClassId, cancellationToken);
-        if (classErr != null) return Error.NotFound("Class", request.ClassId.ToString());
+        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(req.ClassId, ct);
+        if (classErr != null) return classErr;
 
-        var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId, cancellationToken);
-        if (secErr != null) return Error.NotFound("Section", request.SectionId.ToString());
+        var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(req.SectionId, ct);
+        if (secErr != null) return secErr;
 
-        // Validate Registration if provided
-        if (request.RegistrationId.HasValue)
+        StudentEntity student;
+        long? enquiryId = req.EnquiryId;
+
+        if (req.RegistrationId.HasValue)
         {
-            var regExists = await _dbContext.EnsureUniqueAsync<RegistrationEntity>(
-                r => r.Id == request.RegistrationId.Value && r.BranchId == branchId && !r.IsDeleted,
-                "Registration not found.", cancellationToken);
-            if (regExists != null) return Error.NotFound("Registration", request.RegistrationId.Value.ToString());
+            // PATH 1: From Approved Registration
+            var dupErr = await _dbContext.EnsureUniqueAsync<AdmissionEntity>(
+                a => a.RegistrationId == req.RegistrationId.Value && !a.IsDeleted,
+                "An admission already exists for this registration.", ct);
+            if (dupErr != null) return dupErr;
 
-            var dupCheck = await _dbContext.EnsureUniqueAsync<AdmissionEntity>(
-                a => a.RegistrationId == request.RegistrationId.Value && !a.IsDeleted,
-                "Admission already exists for this registration.", cancellationToken);
-            if (dupCheck != null) return dupCheck;
+            var reg = await _dbContext.Set<RegistrationEntity>()
+                .Include(r => r.Student)
+                    .ThenInclude(s => s.Family)
+                        .ThenInclude(f => f!.Parents)
+                .FirstOrDefaultAsync(r => r.Id == req.RegistrationId.Value && r.BranchId == branchId.Value && !r.IsDeleted, ct);
+
+            if (reg is null) return Error.NotFound("Registration", req.RegistrationId.Value.ToString());
+            if (reg.Status != "approved")
+                return Error.Conflict($"Cannot create admission from registration in '{reg.Status}' status. Must be approved.");
+
+            student = reg.Student;
+            enquiryId ??= reg.EnquiryId;
+            reg.Status = "converted";
+            reg.UpdatedAt = DateTime.UtcNow;
+        }
+        else
+        {
+            // PATH 2 & 3: Direct from Enquiry OR Direct Walk-in
+            if (req.EnquiryId.HasValue)
+            {
+                var dupEnq = await _dbContext.EnsureUniqueAsync<AdmissionEntity>(
+                    a => a.EnquiryId == req.EnquiryId.Value && !a.IsDeleted,
+                    "An admission already exists for this enquiry.", ct);
+                if (dupEnq != null) return dupEnq;
+
+                var enqErr = await _dbContext.EnsureEntityExistsAsync<EnquiryEntity>(req.EnquiryId.Value, ct);
+                if (enqErr != null) return enqErr;
+            }
+
+            if (string.IsNullOrWhiteSpace(req.FirstName) || !req.DateOfBirth.HasValue)
+                return Error.Validation("FirstName and DateOfBirth are required for direct admission.");
+
+            var studentResult = await ApplicantProfileBuilder.CreateApplicantAsync(
+                _dbContext, tenantId, branchId.Value,
+                req.FamilyId, req.ForceCreateNewFamily,
+                req.FirstName, req.LastName, req.DateOfBirth.Value, req.Parents, ct,
+                genderId: req.GenderId,
+                bloodGroupId: req.BloodGroupId,
+                nationalityId: req.NationalityId,
+                religionId: req.ReligionId,
+                motherTongueId: req.MotherTongueId,
+                birthplace: req.Birthplace,
+                aadharNumber: req.AadharNumber,
+                personalEmail: req.PersonalEmail,
+                personalMobile: req.PersonalMobile,
+                alternateMobile: req.AlternateMobile,
+                presentAddress: req.PresentAddress,
+                permanentAddress: req.PermanentAddress,
+                isPermanentSame: req.IsPermanentSame,
+                previousSchool: req.PreviousSchool,
+                previousBoard: req.PreviousBoard,
+                previousPercentage: req.PreviousPercentage,
+                previousYearPassing: req.PreviousYearPassing,
+                transferCertificateUrl: req.TransferCertificateUrl,
+                medicalConditions: req.MedicalConditions,
+                customFields: req.CustomFields);
+
+            if (studentResult.IsFailure) return studentResult.Error!;
+            student = studentResult.Value;
         }
 
-        // Validate Enquiry if provided
-        if (request.EnquiryId.HasValue)
+        var now = DateTime.UtcNow;
+        var admission = new AdmissionEntity
         {
-            var enqExists = await _dbContext.EnsureUniqueAsync<EnquiryEntity>(
-                e => e.Id == request.EnquiryId.Value && e.BranchId == branchId && !e.IsDeleted,
-                "Enquiry not found.", cancellationToken);
-            if (enqExists != null) return Error.NotFound("Enquiry", request.EnquiryId.Value.ToString());
-
-            var dupCheck = await _dbContext.EnsureUniqueAsync<AdmissionEntity>(
-                a => a.EnquiryId == request.EnquiryId.Value && !a.IsDeleted,
-                "Admission already exists for this enquiry.", cancellationToken);
-            if (dupCheck != null) return dupCheck;
-        }
-
-        var userId = _currentUserService.GetUserId() ?? 0;
-
-        var admission = request.Adapt<AdmissionEntity>();
-        admission.TenantId = tenantId;
-        admission.AdmissionDate = request.AdmissionDate ?? DateOnly.FromDateTime(DateTime.UtcNow);
-        admission.Status = "in_progress";
-        admission.CreatedBy = userId;
+            TenantId = tenantId,
+            BranchId = branchId.Value,
+            AcademicYearId = req.AcademicYearId,
+            RegistrationId = req.RegistrationId,
+            EnquiryId = enquiryId,
+            Student = student,
+            ClassId = req.ClassId,
+            SectionId = req.SectionId,
+            AdmissionDate = req.AdmissionDate,
+            AdmissionNumber = await GenerateAdmissionNumberAsync(branchId.Value, ct),
+            RollNumber = req.RollNumber?.Trim(),
+            JoiningDate = req.JoiningDate,
+            TransportRouteId = req.TransportRouteId,
+            CreatedBy = _currentUserService.GetUserId(),
+            Status = "in_progress",
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
 
         _dbContext.Set<AdmissionEntity>().Add(admission);
+        await _dbContext.SaveChangesAsync(ct);
 
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Admission",
-        //    Action = "create",
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new
-        //    {
-        //        admission.RegistrationId,
-        //        admission.EnquiryId,
-        //        admission.ClassId,
-        //        admission.SectionId
-        //    }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
-
-        var response = admission.Adapt<AdmissionResponse>();
-        return Result.Success(await FillComputedAsync(response, cancellationToken));
+        return Result.Success(await AdmissionResponseBuilder.BuildAsync(_dbContext, admission, student, ct));
     }
 
-    private async Task<AdmissionResponse> FillComputedAsync(AdmissionResponse r, CancellationToken ct)
+    private async Task<string> GenerateAdmissionNumberAsync(Guid branchId, CancellationToken ct)
     {
-        var ayName = await _dbContext.Set<AcademicYearEntity>().AsNoTracking()
-            .Where(a => a.Id == r.AcademicYearId).Select(a => a.Name).FirstOrDefaultAsync(ct);
-        var className = await _dbContext.Set<ClassEntity>().AsNoTracking()
-            .Where(c => c.Id == r.ClassId).Select(c => c.Name).FirstOrDefaultAsync(ct);
-        var sectionName = await _dbContext.Set<SectionEntity>().AsNoTracking()
-            .Where(s => s.Id == r.SectionId).Select(s => s.Name).FirstOrDefaultAsync(ct);
+        var branchCode = await _dbContext.Set<SchoolERP.Domain.Tenants.Entities.Branch>()
+            .AsNoTracking()
+            .IgnoreQueryFilters()
+            .Where(b => b.Id == branchId)
+            .Select(b => b.Code)
+            .FirstOrDefaultAsync(ct) ?? "BR";
 
-        string? regNumber = null;
-        if (r.RegistrationId.HasValue)
-            regNumber = await _dbContext.Set<RegistrationEntity>().AsNoTracking()
-                .Where(x => x.Id == r.RegistrationId.Value).Select(x => x.RegistrationNumber).FirstOrDefaultAsync(ct);
+        var year = DateTime.UtcNow.Year;
+        var count = await _dbContext.Set<AdmissionEntity>()
+            .IgnoreQueryFilters()
+            .Where(a => a.BranchId == branchId && a.CreatedAt.Year == year)
+            .CountAsync(ct);
 
-        return r with { AcademicYearName = ayName, ClassName = className, SectionName = sectionName, RegistrationNumber = regNumber };
+        return $"{branchCode}-ADM-{year}-{(count + 1):D4}";
     }
 }

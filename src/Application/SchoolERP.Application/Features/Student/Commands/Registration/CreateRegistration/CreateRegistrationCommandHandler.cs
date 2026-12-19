@@ -1,14 +1,14 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Extensions;
 using SchoolERP.Application.Common.Interfaces;
+using SchoolERP.Application.Features.Student.Builders;
 using SchoolERP.Application.Features.Student.DTOs;
-using SchoolERP.Domain.Rbac.Entities;
 using SchoolERP.Domain.Shared.Results;
 using AcademicYearEntity = SchoolERP.Domain.Academic.Entities.AcademicYear;
 using ClassEntity = SchoolERP.Domain.Academic.Entities.Class;
 using SectionEntity = SchoolERP.Domain.Academic.Entities.Section;
+using EnquiryEntity = SchoolERP.Domain.Student.Enquiry.Entities.Enquiry;
 using RegistrationEntity = SchoolERP.Domain.Student.Registration.Entities.Registration;
 
 namespace SchoolERP.Application.Features.Student.Commands.Registration.CreateRegistration;
@@ -18,21 +18,18 @@ public class CreateRegistrationCommandHandler : IRequestHandler<CreateRegistrati
     private readonly IApplicationDbContext _dbContext;
     private readonly ICurrentBranchService _branchService;
     private readonly ICurrentTenantService _tenantService;
-    private readonly ICurrentUserService _currentUserService;
 
     public CreateRegistrationCommandHandler(
         IApplicationDbContext dbContext,
         ICurrentBranchService branchService,
-        ICurrentTenantService tenantService,
-        ICurrentUserService currentUserService)
+        ICurrentTenantService tenantService)
     {
         _dbContext = dbContext;
         _branchService = branchService;
         _tenantService = tenantService;
-        _currentUserService = currentUserService;
     }
 
-    public async Task<Result<RegistrationResponse>> Handle(CreateRegistrationCommand command, CancellationToken cancellationToken)
+    public async Task<Result<RegistrationResponse>> Handle(CreateRegistrationCommand command, CancellationToken ct)
     {
         var request = command.Request;
         var branchId = _branchService.GetBranchId();
@@ -41,49 +38,99 @@ public class CreateRegistrationCommandHandler : IRequestHandler<CreateRegistrati
         if (!branchId.HasValue || branchId.Value == Guid.Empty)
             return Error.Validation("Please select a branch to continue.");
 
-        // Validate academic year, class, section
-        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(request.AcademicYearId, cancellationToken);
-        if (ayErr != null) return Error.NotFound("AcademicYear", request.AcademicYearId.ToString());
+        var ayErr = await _dbContext.EnsureEntityExistsAsync<AcademicYearEntity>(request.AcademicYearId, ct);
+        if (ayErr != null) return ayErr;
 
-        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(request.ClassId, cancellationToken);
-        if (classErr != null) return Error.NotFound("Class", request.ClassId.ToString());
+        var classErr = await _dbContext.EnsureEntityExistsAsync<ClassEntity>(request.ClassId, ct);
+        if (classErr != null) return classErr;
 
         if (request.SectionId.HasValue)
         {
-            var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId.Value, cancellationToken);
-            if (secErr != null) return Error.NotFound("Section", request.SectionId.Value.ToString());
+            var secErr = await _dbContext.EnsureEntityExistsAsync<SectionEntity>(request.SectionId.Value, ct);
+            if (secErr != null) return secErr;
         }
 
-        var registration = request.Adapt<RegistrationEntity>();
-        //registration.TenantId = tenantId;
-        registration.RegistrationNumber = await GenerateRegistrationNumberAsync(branchId.Value, cancellationToken);
-        registration.Status = "draft";
+        EnquiryEntity? enquiry = null;
+        if (request.EnquiryId.HasValue)
+        {
+            var enqRes = await _dbContext.GetEntityAsync<EnquiryEntity>(
+                e => e.Id == request.EnquiryId.Value && e.BranchId == branchId.Value && !e.IsDeleted,
+                "Enquiry", request.EnquiryId.Value.ToString(), ct);
+            if (enqRes.IsFailure) return enqRes.Error!;
+            enquiry = enqRes.Value;
+        }
+
+        // 1. Resolve/Create Family + Parents + Student (status = registered)
+        var studentResult = await ApplicantProfileBuilder.CreateApplicantAsync(
+            _dbContext,
+            tenantId,
+            branchId.Value,
+            request.FamilyId,
+            request.ForceCreateNewFamily,
+            request.FirstName,
+            request.LastName,
+            request.DateOfBirth,
+            request.Parents,
+            ct,
+            genderId: request.GenderId,
+            bloodGroupId: request.BloodGroupId,
+            nationalityId: request.NationalityId,
+            religionId: request.ReligionId,
+            motherTongueId: request.MotherTongueId,
+            birthplace: request.Birthplace,
+            aadharNumber: request.AadharNumber,
+            personalEmail: request.PersonalEmail,
+            personalMobile: request.PersonalMobile,
+            alternateMobile: request.AlternateMobile,
+            presentAddress: request.PresentAddress,
+            permanentAddress: request.PermanentAddress,
+            isPermanentSame: request.IsPermanentSame,
+            previousSchool: request.PreviousSchool,
+            previousBoard: request.PreviousBoard,
+            previousPercentage: request.PreviousPercentage,
+            previousYearPassing: request.PreviousYearPassing,
+            transferCertificateUrl: request.TransferCertificateUrl,
+            medicalConditions: request.MedicalConditions,
+            customFields: request.CustomFields);
+
+        if (studentResult.IsFailure) return studentResult.Error!;
+        var student = studentResult.Value;
+
+        // 2. Create Registration linked to Student
+        var now = DateTime.UtcNow;
+        var registration = new RegistrationEntity
+        {
+            TenantId = tenantId,
+            BranchId = branchId.Value,
+            AcademicYearId = request.AcademicYearId,
+            EnquiryId = request.EnquiryId,
+            Student = student,
+            ClassId = request.ClassId,
+            SectionId = request.SectionId,
+            Source = request.Source?.Trim(),
+            RegistrationNumber = await GenerateRegistrationNumberAsync(branchId.Value, ct),
+            Status = "approved",
+            CreatedAt = now,
+            UpdatedAt = now,
+        };
 
         _dbContext.Set<RegistrationEntity>().Add(registration);
+        await _dbContext.SaveChangesAsync(ct);
 
-        var userId = _currentUserService.GetUserId() ?? 0;
-        //_dbContext.Set<RbacAuditLog>().Add(new RbacAuditLog
-        //{
-        //    TenantId = tenantId,
-        //    PerformedBy = userId,
-        //    Resource = "Registration",
-        //    Action = "create",
-        //    NewValues = System.Text.Json.JsonSerializer.Serialize(new
-        //    {
-        //        registration.RegistrationNumber,
-        //        registration.StudentFirstName,
-        //        registration.ParentPrimaryMobile
-        //    }),
-        //    CreatedAt = DateTime.UtcNow
-        //});
+        if (enquiry is not null)
+        {
+            enquiry.Status = "converted";
+            enquiry.ConvertedToRegistrationId = registration.Id;
+            enquiry.UpdatedAt = DateTime.UtcNow;
+            await _dbContext.SaveChangesAsync(ct);
+        }
 
-        var response = registration.Adapt<RegistrationResponse>();
-        return Result.Success(await FillComputedAsync(response, cancellationToken));
+        return Result.Success(await ApplicantProfileBuilder.BuildRegistrationResponseAsync(_dbContext, registration, student, ct));
     }
 
     private async Task<string> GenerateRegistrationNumberAsync(Guid branchId, CancellationToken ct)
     {
-        var branch = await _dbContext.Set<SchoolERP.Domain.Tenants.Entities.Branch>()
+        var branchCode = await _dbContext.Set<SchoolERP.Domain.Tenants.Entities.Branch>()
             .AsNoTracking()
             .IgnoreQueryFilters()
             .Where(b => b.Id == branchId)
@@ -91,37 +138,11 @@ public class CreateRegistrationCommandHandler : IRequestHandler<CreateRegistrati
             .FirstOrDefaultAsync(ct) ?? "BR";
 
         var year = DateTime.UtcNow.Year;
-
         var count = await _dbContext.Set<RegistrationEntity>()
             .IgnoreQueryFilters()
             .Where(r => r.BranchId == branchId && r.CreatedAt.Year == year)
             .CountAsync(ct);
 
-        return $"{branch}-REG-{year}-{(count + 1):D4}";
-    }
-
-    private async Task<RegistrationResponse> FillComputedAsync(RegistrationResponse r, CancellationToken ct)
-    {
-        string? className = null;
-        string? sectionName = null;
-        string? interviewerName = null;
-        string? approvedByName = null;
-
-        className = await _dbContext.Set<ClassEntity>().AsNoTracking()
-            .Where(c => c.Id == r.ClassId).Select(c => c.Name).FirstOrDefaultAsync(ct);
-
-        if (r.SectionId.HasValue)
-            sectionName = await _dbContext.Set<SectionEntity>().AsNoTracking()
-                .Where(s => s.Id == r.SectionId.Value).Select(s => s.Name).FirstOrDefaultAsync(ct);
-
-        if (r.InterviewerId.HasValue)
-            interviewerName = await _dbContext.Set<SchoolERP.Domain.Rbac.Entities.User>().AsNoTracking()
-                .Where(u => u.Id == r.InterviewerId.Value).Select(u => u.Name).FirstOrDefaultAsync(ct);
-
-        if (r.ApprovedBy.HasValue)
-            approvedByName = await _dbContext.Set<SchoolERP.Domain.Rbac.Entities.User>().AsNoTracking()
-                .Where(u => u.Id == r.ApprovedBy.Value).Select(u => u.Name).FirstOrDefaultAsync(ct);
-
-        return r with { ClassName = className, SectionName = sectionName, InterviewerName = interviewerName, ApprovedByName = approvedByName };
+        return $"{branchCode}-REG-{year}-{(count + 1):D4}";
     }
 }

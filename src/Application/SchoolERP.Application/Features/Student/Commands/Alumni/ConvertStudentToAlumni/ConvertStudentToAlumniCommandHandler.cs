@@ -63,7 +63,7 @@ public class ConvertStudentToAlumniCommandHandler : IRequestHandler<ConvertStude
             FirstName = student.FirstName,
             LastName = student.LastName,
             DateOfBirth = student.DateOfBirth,
-            Gender = student.Gender,
+            //Gender = student.Gender,
             GraduationDate = request.GraduationDate,
             LastClassId = request.LastClassId,
             PassingAcademicYearId = request.PassingAcademicYearId,
@@ -71,7 +71,7 @@ public class ConvertStudentToAlumniCommandHandler : IRequestHandler<ConvertStude
             CurrentStatus = "not_employed",
             ContactEmail = student.PersonalEmail,
             ContactMobile = student.PersonalMobile,
-            Address = student.Address,
+            //Address = student.Address,
             PhotoUrl = student.PhotoUrl
         };
 

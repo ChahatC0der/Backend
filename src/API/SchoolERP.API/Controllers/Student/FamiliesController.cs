@@ -10,6 +10,7 @@ using SchoolERP.Application.Features.Student.Commands.Family.UnlinkStudentFromFa
 using SchoolERP.Application.Features.Student.Commands.Family.UpdateFamily;
 using SchoolERP.Application.Features.Student.DTOs;
 using SchoolERP.Application.Features.Student.Queries.Family.ExportFamilies;
+using SchoolERP.Application.Features.Student.Queries.Family.LookupFamily;
 using SchoolERP.Application.Features.Student.Queries.Family.GetFamilies;
 using SchoolERP.Application.Features.Student.Queries.Family.GetFamiliesLight;
 using SchoolERP.Application.Features.Student.Queries.Family.GetFamilyById;
@@ -41,6 +42,13 @@ public class FamiliesController : BaseApiController
     [AllowAnonymous] // TODO: [HasPermission("family.read")]
     public async Task<IActionResult> GetFamilyDetailed(long id)
         => HandleResult(await _mediator.Send(new GetFamilyDetailedQuery(id)));
+
+    [HttpGet("lookup")]
+    public async Task<IActionResult> Lookup([FromQuery] string? mobile, [FromQuery] string? query, CancellationToken ct)
+    {
+        var result = await _mediator.Send(new LookupFamilyQuery(mobile, query), ct);
+        return HandleResult(result);
+    }
 
     [HttpGet("all")]
     [AllowAnonymous] // TODO: [HasPermission("family.read")]

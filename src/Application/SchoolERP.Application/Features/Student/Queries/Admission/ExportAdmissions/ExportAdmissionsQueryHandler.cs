@@ -1,5 +1,4 @@
-﻿using Mapster;
-using MediatR;
+﻿using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Interfaces;
 using SchoolERP.Application.Features.Student.DTOs;
@@ -24,20 +23,34 @@ public class ExportAdmissionsQueryHandler : IRequestHandler<ExportAdmissionsQuer
         _excelExportService = excelExportService;
     }
 
-    public async Task<Result<byte[]>> Handle(ExportAdmissionsQuery query, CancellationToken cancellationToken)
+    public async Task<Result<byte[]>> Handle(ExportAdmissionsQuery query, CancellationToken ct)
     {
         var branchId = _branchService.GetBranchId();
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Conflict("Please Choose a Branch");
 
         var items = await _dbContext.Set<AdmissionEntity>()
             .AsNoTracking()
-            .Where(a => a.BranchId == branchId && !a.IsDeleted)
+            .Where(a => a.BranchId == branchId.Value && !a.IsDeleted)
             .OrderByDescending(a => a.CreatedAt)
-            .ProjectToType<AdmissionLightResponse>()
-            .ToListAsync(cancellationToken);
+            .Select(a => new AdmissionLightResponse(
+                a.Id,
+                a.StudentId,
+                a.AdmissionNumber,
+                (a.Student.FirstName + " " + (a.Student.LastName ?? "")).Trim(),
+                a.Student.Family != null
+                    ? a.Student.Family.Parents
+                        .Where(p => p.IsPrimary)
+                        .Select(p => p.Mobile)
+                        .FirstOrDefault()
+                    : null,
+                a.ClassId,
+                a.SectionId,
+                a.Status,
+                a.AdmissionDate
+            ))
+            .ToListAsync(ct);
 
-        var excelExport = _excelExportService.Export(items, "Admissions");
-
-        return Result.Success(excelExport);
+        return Result.Success(_excelExportService.Export(items, "Admissions"));
     }
 }

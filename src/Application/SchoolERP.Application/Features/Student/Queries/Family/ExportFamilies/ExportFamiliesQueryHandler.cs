@@ -1,4 +1,4 @@
-﻿using Mapster;
+﻿// ExportFamiliesQueryHandler.cs
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SchoolERP.Application.Common.Interfaces;
@@ -24,21 +24,29 @@ public class ExportFamiliesQueryHandler : IRequestHandler<ExportFamiliesQuery, R
         _excelExportService = excelExportService;
     }
 
-    public async Task<Result<byte[]>> Handle(ExportFamiliesQuery query, CancellationToken cancellationToken)
+    public async Task<Result<byte[]>> Handle(ExportFamiliesQuery query, CancellationToken ct)
     {
         var branchId = _branchService.GetBranchId();
-        if (branchId == null) return Error.Conflict("Please Choose a Branch");
+        if (!branchId.HasValue || branchId.Value == Guid.Empty)
+            return Error.Conflict("Please Choose a Branch");
 
         var items = await _dbContext.Set<FamilyEntity>()
             .AsNoTracking()
-            .Include(f => f.Students)
-            .Where(f => f.BranchId == branchId && !f.IsDeleted)
-            .OrderBy(f => f.HeadName)
-            .ProjectToType<FamilyLightResponse>()
-            .ToListAsync(cancellationToken);
+            .Where(f => f.BranchId == branchId.Value && !f.IsDeleted)
+            .OrderByDescending(f => f.CreatedAt)
+            .Select(f => new FamilyLightResponse(
+                f.Id,
+                f.FamilyUserId,
+                f.Parents.Where(p => p.IsPrimary)
+                    .Select(p => (p.FirstName + " " + (p.LastName ?? "")).Trim())
+                    .FirstOrDefault(),
+                f.Parents.Where(p => p.IsPrimary)
+                    .Select(p => p.Mobile)
+                    .FirstOrDefault(),
+                f.Students.Count(s => !s.IsDeleted)
+            ))
+            .ToListAsync(ct);
 
-        var excelExport = _excelExportService.Export(items, "Families");
-
-        return Result.Success(excelExport);
+        return Result.Success(_excelExportService.Export(items, "Families"));
     }
 }
