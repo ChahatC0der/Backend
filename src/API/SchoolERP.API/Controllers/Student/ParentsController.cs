@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SchoolERP.Application.Common.DTOs;
 using SchoolERP.Application.Features.Student.Commands.Parent.BulkDeleteParent;
 using SchoolERP.Application.Features.Student.Commands.Parent.BulkPatchParent;
 using SchoolERP.Application.Features.Student.Commands.Parent.BulkUpdateParent;
@@ -21,9 +22,9 @@ namespace SchoolERP.API.Controllers.Student;
 public class ParentsController : BaseApiController
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] GetParentsQuery query, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] PagedRequest request, CancellationToken ct)
     {
-        var result = await Mediator.Send(query, ct);
+        var result = await Mediator.Send(new GetParentsQuery(request), ct);
         return HandleResult(result);
     }
 
@@ -109,11 +110,11 @@ public class ParentsController : BaseApiController
         return HandleResult(result);
     }
 
-    // If BulkDeleteParentCommand expects a Request DTO instead of List<long>, change the parameter type to match.
+    // If BulkDeleteParentCommand expects BulkDeleteParentRequest, uncomment below:
     //[HttpDelete("bulk")]
-    //public async Task<IActionResult> BulkDelete([FromBody] List<long> ids, CancellationToken ct)
+    //public async Task<IActionResult> BulkDelete([FromBody] BulkDeleteParentRequest request, CancellationToken ct)
     //{
-    //    var result = await Mediator.Send(new BulkDeleteParentCommand(ids), ct);
+    //    var result = await Mediator.Send(new BulkDeleteParentCommand(request), ct);
     //    return HandleResult(result);
     //}
 }

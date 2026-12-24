@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SchoolERP.Application.Common.DTOs;
 using SchoolERP.Application.Features.Student.Commands.StudentEnrollment.BulkDeleteStudentEnrollment;
 using SchoolERP.Application.Features.Student.Commands.StudentEnrollment.BulkPatchStudentEnrollment;
 using SchoolERP.Application.Features.Student.Commands.StudentEnrollment.BulkUpdateStudentEnrollment;
@@ -21,9 +22,9 @@ namespace SchoolERP.API.Controllers.Student;
 public class StudentEnrollmentsController : BaseApiController
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] GetStudentEnrollmentsQuery query, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] PagedRequest request, CancellationToken ct)
     {
-        var result = await Mediator.Send(query, ct);
+        var result = await Mediator.Send(new GetStudentEnrollmentsQuery(request), ct);
         return HandleResult(result);
     }
 
@@ -109,11 +110,11 @@ public class StudentEnrollmentsController : BaseApiController
         return HandleResult(result);
     }
 
-    // If BulkDeleteStudentEnrollmentCommand expects a Request DTO instead of List<long>, adjust parameter here.
+    // If BulkDeleteStudentEnrollmentCommand expects BulkDeleteStudentEnrollmentRequest, uncomment below:
     //[HttpDelete("bulk")]
-    //public async Task<IActionResult> BulkDelete([FromBody] List<long> ids, CancellationToken ct)
+    //public async Task<IActionResult> BulkDelete([FromBody] BulkDeleteStudentEnrollmentRequest request, CancellationToken ct)
     //{
-    //    var result = await Mediator.Send(new BulkDeleteStudentEnrollmentCommand(ids), ct);
+    //    var result = await Mediator.Send(new BulkDeleteStudentEnrollmentCommand(request), ct);
     //    return HandleResult(result);
     //}
 }

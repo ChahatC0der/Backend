@@ -22,9 +22,9 @@ namespace SchoolERP.API.Controllers.Student;
 public class AdmissionsController : BaseApiController
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] GetAdmissionsQuery query, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] GetAdmissionsRequest request, CancellationToken ct)
     {
-        var result = await Mediator.Send(query, ct);
+        var result = await Mediator.Send(new GetAdmissionsQuery(request), ct);
         return HandleResult(result);
     }
 
@@ -42,7 +42,6 @@ public class AdmissionsController : BaseApiController
         if (result.IsFailure)
             return HandleResult(result);
 
-        // Match RegistrationsController Export if result.Value is a wrapper DTO instead of byte[]
         return File(
             result.Value,
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",

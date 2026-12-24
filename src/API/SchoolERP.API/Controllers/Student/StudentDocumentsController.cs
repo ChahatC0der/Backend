@@ -1,5 +1,6 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using SchoolERP.Application.Common.DTOs;
 using SchoolERP.Application.Features.Student.Commands.StudentDocument.BulkDeleteStudentDocument;
 using SchoolERP.Application.Features.Student.Commands.StudentDocument.BulkPatchStudentDocument;
 using SchoolERP.Application.Features.Student.Commands.StudentDocument.BulkUpdateStudentDocument;
@@ -20,9 +21,9 @@ namespace SchoolERP.API.Controllers.Student;
 public class StudentDocumentsController : BaseApiController
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] GetStudentDocumentsQuery query, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] PagedRequest request, CancellationToken ct)
     {
-        var result = await Mediator.Send(query, ct);
+        var result = await Mediator.Send(new GetStudentDocumentsQuery(request), ct);
         return HandleResult(result);
     }
 
@@ -95,7 +96,6 @@ public class StudentDocumentsController : BaseApiController
         return HandleResult(result);
     }
 
-    // If BulkDeleteStudentDocumentCommand expects a Request DTO instead of List<long>, adjust parameter here.
     [HttpDelete("bulk")]
     public async Task<IActionResult> BulkDelete([FromBody] BulkDeleteStudentDocumentRequest request, CancellationToken ct)
     {

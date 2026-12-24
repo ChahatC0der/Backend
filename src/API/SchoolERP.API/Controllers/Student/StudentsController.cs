@@ -21,9 +21,9 @@ namespace SchoolERP.API.Controllers.Student;
 public class StudentsController : BaseApiController
 {
     [HttpGet]
-    public async Task<IActionResult> GetAll([FromQuery] GetStudentsQuery query, CancellationToken ct)
+    public async Task<IActionResult> GetAll([FromQuery] GetStudentsRequest request, CancellationToken ct)
     {
-        var result = await Mediator.Send(query, ct);
+        var result = await Mediator.Send(new GetStudentsQuery(request), ct);
         return HandleResult(result);
     }
 
@@ -109,7 +109,6 @@ public class StudentsController : BaseApiController
         return HandleResult(result);
     }
 
-    // If BulkDeleteStudentCommand takes BulkDeleteStudentRequest instead of List<long>, swap parameter here.
     [HttpDelete("bulk")]
     public async Task<IActionResult> BulkDelete([FromBody] BulkDeleteStudentRequest request, CancellationToken ct)
     {
