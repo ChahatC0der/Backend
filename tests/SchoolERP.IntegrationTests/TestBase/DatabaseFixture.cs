@@ -46,13 +46,13 @@ public class DatabaseFixture : IAsyncLifetime
         await _respawner.ResetAsync(_dbConnection);
     }
 
-    public AppDbContext CreateDbContext()
-    {
-        var options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseSqlServer(_connectionString)
-            .Options;
-        return new AppDbContext(options, new TestCurrentTenantService());
-    }
+    //public AppDbContext CreateDbContext()
+    //{
+    //    var options = new DbContextOptionsBuilder<AppDbContext>()
+    //        .UseSqlServer(_connectionString)
+    //        .Options;
+    //    return new AppDbContext(options, new TestCurrentTenantService());
+    //}
 
     public async Task DisposeAsync()
     {
