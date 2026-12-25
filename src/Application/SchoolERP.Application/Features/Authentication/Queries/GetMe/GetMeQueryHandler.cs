@@ -8,17 +8,23 @@ namespace SchoolERP.Application.Features.Auth.Queries.GetMe;
 public class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<GetMeResponse>>
 {
     private readonly IDapperRepository<UserContextDto> _userRepo;
+    private readonly IDapperRepository<TenantDto> _tenantRepo;
+    private readonly IDapperRepository<BranchDto> _branchRepo;
     private readonly IDapperRepository<RoleDto> _roleRepo;
     private readonly IDapperRepository<PermissionDto> _permRepo;
     private readonly IDapperRepository<ScopeDto> _scopeRepo;
 
     public GetMeQueryHandler(
         IDapperRepository<UserContextDto> userRepo,
+        IDapperRepository<TenantDto> tenantRepo,
+        IDapperRepository<BranchDto> branchRepo,
         IDapperRepository<RoleDto> roleRepo,
         IDapperRepository<PermissionDto> permRepo,
         IDapperRepository<ScopeDto> scopeRepo)
     {
         _userRepo = userRepo;
+        _tenantRepo = tenantRepo;
+        _branchRepo = branchRepo;
         _roleRepo = roleRepo;
         _permRepo = permRepo;
         _scopeRepo = scopeRepo;
@@ -29,56 +35,72 @@ public class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<GetMeRespons
         var today = DateTime.UtcNow.Date;
         var parameters = new { UserId = request.UserId, Today = today };
 
-        // ──────────────────────────────────────────────
-        // 1. Fetch User + Tenant + Branch Context
-        // ──────────────────────────────────────────────
+        // 1. Fetch User Context
         const string userSql = @"
             SELECT 
                 u.Id, 
                 u.Name, 
                 u.Email, 
                 u.TenantId, 
-                t.Name       AS TenantName, 
-                t.LogoUrl    AS TenantLogoUrl, 
-                u.BranchId   AS DefaultBranchId, 
-                b.Name       AS DefaultBranchName, 
+                u.BranchId AS DefaultBranchId, 
                 u.IsPlatformAdmin, 
                 u.PermissionsVersion
             FROM dbo.Users u
-            INNER JOIN dbo.Tenants t ON u.TenantId = t.Id
-            LEFT  JOIN dbo.Branches b ON u.BranchId = b.Id
             WHERE u.Id = @UserId 
               AND u.IsDeleted = 0 
               AND u.Status = 'active';";
 
-        var users = await _userRepo.ExecuteRawSqlAsync(userSql, parameters, cancellationToken);
-        var user = users.FirstOrDefault();
+        var user = (await _userRepo.ExecuteRawSqlAsync(userSql, parameters, cancellationToken)).FirstOrDefault();
 
         if (user is null)
             return Result.Failure<GetMeResponse>(Error.Unauthorized("User not found, deleted, or suspended."));
 
-        // ──────────────────────────────────────────────
-        // 2. Fetch Active Roles (union of all assignments)
-        // ──────────────────────────────────────────────
+        // 2. Fetch Tenant Details
+        const string tenantSql = @"
+            SELECT 
+                Id, Name, Code, Subdomain, LogoUrl, FaviconUrl,
+                [Plan], Status, Currency, TimeZone
+            FROM dbo.Tenants
+            WHERE Id = @TenantId
+              AND IsDeleted = 0;";
+
+        var tenant = (await _tenantRepo.ExecuteRawSqlAsync(tenantSql, new { user.TenantId }, cancellationToken)).FirstOrDefault();
+
+        if (tenant is null)
+            return Result.Failure<GetMeResponse>(Error.Unauthorized("Tenant not found or deleted."));
+
+        // 3. Fetch Active Branches for this Tenant
+        const string branchSql = @"
+            SELECT 
+                Id, TenantId, Name, Code, Email, Phone, Address,
+                CAST(ISNULL(IsDefault, 0) AS BIT) AS IsDefault,
+                Status
+            FROM dbo.Branches
+            WHERE TenantId = @TenantId
+              AND IsDeleted = 0
+              AND Status = 'active'
+            ORDER BY IsDefault DESC, Name ASC;";
+
+        var branches = (await _branchRepo.ExecuteRawSqlAsync(branchSql, new { user.TenantId }, cancellationToken)).ToList();
+
+        // 4. Fetch Active Roles
         const string rolesSql = @"
             SELECT DISTINCT 
-        r.Id, 
-        r.Name, 
-        r.Code, 
-        br.Code AS BaseRoleCode  -- 🔥 MAGIC: Base role ka code directly aa jayega
-    FROM dbo.UserRoles ur
-    INNER JOIN dbo.Roles r ON ur.RoleId = r.Id
-    LEFT JOIN dbo.Roles br ON r.BaseRoleId = br.Id  -- 🔥 Self Join
-    WHERE ur.UserId = @UserId 
-      AND ur.ValidFrom <= @Today 
-      AND (ur.ValidTo IS NULL OR ur.ValidTo >= @Today)
-      AND r.IsDeleted = 0;";
+                r.Id, 
+                r.Name, 
+                r.Code, 
+                br.Code AS BaseRoleCode
+            FROM dbo.UserRoles ur
+            INNER JOIN dbo.Roles r ON ur.RoleId = r.Id
+            LEFT JOIN dbo.Roles br ON r.BaseRoleId = br.Id
+            WHERE ur.UserId = @UserId 
+              AND ur.ValidFrom <= @Today 
+              AND (ur.ValidTo IS NULL OR ur.ValidTo >= @Today)
+              AND r.IsDeleted = 0;";
 
         var roles = (await _roleRepo.ExecuteRawSqlAsync(rolesSql, parameters, cancellationToken)).ToList();
 
-        // ──────────────────────────────────────────────
-        // 3. Fetch Flattened Permissions (across all roles)
-        // ──────────────────────────────────────────────
+        // 5. Fetch Flattened Permissions
         const string permSql = @"
             SELECT DISTINCT p.[Key]
             FROM dbo.UserRoles ur
@@ -91,9 +113,7 @@ public class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<GetMeRespons
 
         var perms = (await _permRepo.ExecuteRawSqlAsync(permSql, parameters, cancellationToken)).ToList();
 
-        // ──────────────────────────────────────────────
-        // 4. Fetch Scopes (where can this user act?)
-        // ──────────────────────────────────────────────
+        // 6. Fetch Scopes
         const string scopeSql = @"
             SELECT ScopeType, ScopeValue
             FROM dbo.UserRoles
@@ -103,15 +123,7 @@ public class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<GetMeRespons
 
         var scopeRows = (await _scopeRepo.ExecuteRawSqlAsync(scopeSql, parameters, cancellationToken)).ToList();
 
-        // ──────────────────────────────────────────────
-        // 5. Business Logic: Group scopes by type
-        // ──────────────────────────────────────────────
-        var scopes = new ScopesDto(
-            Branches: [],
-            Classes: [],
-            Students: [],
-            TransportRoutes: []
-        );
+        var scopes = new ScopesDto([], [], [], []);
 
         foreach (var row in scopeRows)
         {
@@ -132,21 +144,18 @@ public class GetMeQueryHandler : IRequestHandler<GetMeQuery, Result<GetMeRespons
             }
         }
 
-        // ──────────────────────────────────────────────
-        // 6. Business Logic: Super Admin wildcard
-        // ──────────────────────────────────────────────
+        // 7. Super Admin wildcard
         var permissionKeys = perms.Select(p => p.Key).ToList();
-
         if (user.IsPlatformAdmin && !permissionKeys.Contains("*.*"))
         {
             permissionKeys.Add("*.*");
         }
 
-        // ──────────────────────────────────────────────
-        // 7. Build & Return Response
-        // ──────────────────────────────────────────────
+        // 8. Build Response
         var response = new GetMeResponse(
             User: user,
+            Tenant: tenant,
+            Branches: branches,
             Roles: roles,
             Permissions: permissionKeys,
             Scopes: scopes

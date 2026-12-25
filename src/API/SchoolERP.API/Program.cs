@@ -36,7 +36,8 @@ builder.Services.AddCors(options =>
         policy
             .WithOrigins(
                 "http://localhost:5173",
-                "https://your-frontend-domain.com"
+                "https://your-frontend-domain.com",
+                "https://frontend-dun-one-92.vercel.app"
             )
             .AllowAnyHeader()
             .AllowAnyMethod()
