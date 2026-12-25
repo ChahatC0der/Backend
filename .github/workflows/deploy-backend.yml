@@ -16,7 +16,7 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '8.0.x' # Agar .NET 9 use kar rahe ho toh '9.0.x' kar dena
+          dotnet-version: '10.0.x' # Agar .NET 9 use kar rahe ho toh '9.0.x' kar dena
 
       - name: Restore dependencies
         run: dotnet restore
