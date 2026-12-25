@@ -323,6 +323,10 @@ public sealed class AiStreamServiceTests
 
         throw new InvalidOperationException(
             "Gateway failure.");
+
+#pragma warning disable CS0162
+        yield break;
+#pragma warning restore CS0162
     }
 
     private static async IAsyncEnumerable<AiStreamChunk>
